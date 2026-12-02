@@ -12,6 +12,7 @@ module RailsPulse
 
         teardown do
           RailsPulse.configuration.api_token = nil
+          RailsPulse.configuration.api_free_text = :include
         end
 
         def get_capabilities
@@ -34,6 +35,14 @@ module RailsPulse
           assert_equal RailsPulse::VERSION, body["rails_pulse_version"]
           assert_equal Rails.env.to_s, body["environment"]
           refute_nil body["application"]
+        end
+
+        test "reports whether free-text fields are redacted" do
+          assert_equal "include", get_capabilities["free_text"]
+
+          RailsPulse.configuration.api_free_text = :redact
+
+          assert_equal "redact", get_capabilities["free_text"]
         end
       end
     end

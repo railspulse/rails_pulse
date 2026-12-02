@@ -75,6 +75,7 @@ module RailsPulse
     attr_writer   :ignored_routes
     attr_accessor :enabled,
                   :api_token,
+                  :api_free_text,
                   :deployment_token,
                   :ignored_requests,
                   :ignored_queries,
@@ -124,6 +125,13 @@ module RailsPulse
     # and still writes deployments, which is all it ever authorized.
     alias_method :deployment_api_token, :deployment_token
     alias_method :deployment_api_token=, :deployment_token=
+
+    # What the JSON API, and so the CLI and MCP server, does with fields that
+    # hold free text recorded from the app (exception and job error messages,
+    # request URLs and parameters). :redact replaces each stored value with
+    # RailsPulse::Api::V1::FreeText::MARKER, whatever was sanitized when it
+    # was written.
+    API_FREE_TEXT_MODES = %i[include redact].freeze
 
     # Override the attr_accessor setter to track explicit assignment.
     # The default (enabled in production) should not trigger a warning
@@ -181,6 +189,7 @@ module RailsPulse
 
     def initialize
       @enabled = true
+      @api_free_text = :include
       @cloud = CloudSettings.new
       @route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
       @request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
@@ -365,6 +374,7 @@ module RailsPulse
       validate_dashboard_settings!
       validate_tracking_settings!
       validate_exception_settings!
+      validate_api_settings!
       validate_service_level_objectives_settings!
       validate_query_service_level_objectives_settings!
       validate_comparison_settings!
@@ -631,6 +641,12 @@ module RailsPulse
       if @exception_message_filter && !@exception_message_filter.respond_to?(:call)
         raise ArgumentError, "exception_message_filter must respond to #call (a proc or lambda taking the message and the exception), got #{@exception_message_filter.class}"
       end
+    end
+
+    def validate_api_settings!
+      return if API_FREE_TEXT_MODES.include?(@api_free_text)
+
+      raise ArgumentError, "api_free_text must be one of #{API_FREE_TEXT_MODES.map(&:inspect).join(', ')}, got #{@api_free_text.inspect}"
     end
 
     def validate_service_level_objectives_settings!

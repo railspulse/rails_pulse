@@ -18,7 +18,7 @@ module RailsPulse
             attempts:      run.attempts,
             adapter:       run.adapter,
             error_class:   run.error_class,
-            error_message: run.error_message&.truncate(ERROR_MESSAGE_LIMIT),
+            error_message: FreeText.call(run.error_message&.truncate(ERROR_MESSAGE_LIMIT)),
             tags:          run.tags
           }
         end

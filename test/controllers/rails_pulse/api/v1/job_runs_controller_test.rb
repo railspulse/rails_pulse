@@ -24,6 +24,7 @@ module RailsPulse
 
         teardown do
           RailsPulse.configuration.api_token = nil
+          RailsPulse.configuration.api_free_text = :include
           RailsPulse::JobRun.delete_all
         end
 
@@ -51,6 +52,18 @@ module RailsPulse
           assert_equal "Timeout::Error", run["error_class"]
           assert_equal "execution expired", run["error_message"]
           assert_not run.key?("arguments")
+        end
+
+        test "serves the marker in place of error messages when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+
+          get rails_pulse.api_v1_job_runs_path, headers: HEADERS
+          runs = JSON.parse(response.body)["data"].index_by { |r| r["run_id"] }
+
+          assert_equal FreeText::MARKER, runs["run-2"]["error_message"]
+          assert_equal "Timeout::Error", runs["run-2"]["error_class"]
+          assert_nil runs["run-1"]["error_message"]
+          assert_no_match(/execution expired/, response.body)
         end
 
         test "status=failed includes failed and discarded runs" do

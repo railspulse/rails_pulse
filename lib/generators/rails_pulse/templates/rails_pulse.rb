@@ -360,6 +360,14 @@ RailsPulse.configure do |config|
   # rails_pulse:record_deployment and finish_deployment rake tasks need no token. (deployment_api_token
   # is the pre-0.5 name for deployment_token and still works.)
   #
+  # api_free_text decides whether api_token reads free text recorded from the app: exception and
+  # job error messages, and the URL and parameters of the request an exception was raised in.
+  # Messages are sanitized when they are written, but :redact holds back whatever was stored, for a
+  # token that should see counts, timings and locations only. Each such field then reads
+  # "[redacted: config.api_free_text is :redact]"; a field with nothing recorded stays null.
+  #   config.api_free_text = :include  # default
+  #   config.api_free_text = :redact
+  #
   # Point the CLI and MCP server at this app with `rails-pulse configure`, or set RAILS_PULSE_URL
   # and RAILS_PULSE_TOKEN in the agent's environment. The MCP server needs `gem "mcp"` in this
   # app's Gemfile (a development group is enough); Rails Pulse does not pull it into production.
@@ -382,6 +390,7 @@ RailsPulse.configure do |config|
   #   RAILS_PULSE_DEPLOYMENT_METADATA='{"environment":"production"}' rake rails_pulse:record_deployment[abc1234]
 
   # config.api_token = ENV["RAILS_PULSE_API_TOKEN"]
+  # config.api_free_text = :include
   # config.deployment_token = ENV["RAILS_PULSE_DEPLOYMENT_TOKEN"]
 
   # ====================================================================================================
