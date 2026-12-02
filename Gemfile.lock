@@ -83,7 +83,7 @@ GEM
       securerandom (>= 0.3)
       tzinfo (~> 2.0, >= 2.0.5)
       uri (>= 0.13.1)
-    addressable (2.9.1)
+    addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
     ansi (1.6.0)
     appraisal (2.5.0)
@@ -235,7 +235,7 @@ GEM
       prettyprint
     prettyprint (0.2.1)
     prism (1.9.0)
-    public_suffix (7.0.5)
+    public_suffix (7.1.0)
     puma (8.1.1)
       nio4r (~> 2.0)
     raabro (1.5.0)
