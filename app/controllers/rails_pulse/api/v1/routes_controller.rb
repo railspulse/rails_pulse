@@ -19,9 +19,13 @@ module RailsPulse
           # and controller action together, and a substring would also return
           # `/orders/:id/items` for `/orders/:id`.
           scope = scope.where(path: params[:path]) if params[:path].present?
-          scope = scope.where(controller_action: params[:controller_action]) if params[:controller_action].present?
+          # A Ruby controller name is read as the controller action it is
+          # recorded as, for both the exact match and the search.
+          if params[:controller_action].present?
+            scope = scope.where(controller_action: RailsPulse::ControllerReference.normalize(params[:controller_action]))
+          end
           if params[:search].present?
-            term = RailsPulse::LikePattern.containing(params[:search].downcase)
+            term = RailsPulse::LikePattern.containing(RailsPulse::ControllerReference.normalize(params[:search]).downcase)
             scope = scope.where(
               "LOWER(path) LIKE :term #{RailsPulse::LikePattern::CLAUSE} " \
               "OR LOWER(controller_action) LIKE :term #{RailsPulse::LikePattern::CLAUSE}",

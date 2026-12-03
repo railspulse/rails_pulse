@@ -71,7 +71,8 @@ module RailsPulse
         # Restricts the operations to those issued while serving one route, so
         # "what is slow inside this endpoint" is one call rather than a guess.
         # A bare integer is a route id; anything else matches the controller
-        # action or path the way the routes endpoint's search does.
+        # action or path the way the routes endpoint's search does, with a
+        # Ruby controller name read as the controller action it is recorded as.
         def apply_route_filter(scope)
           route = params[:route].to_s
           return scope if route.blank?
@@ -79,7 +80,7 @@ module RailsPulse
           scope = scope.joins(request: :route)
           return scope.where(rails_pulse_routes: { id: route.to_i }) if route.match?(/\A\d+\z/)
 
-          term = RailsPulse::LikePattern.containing(route.downcase)
+          term = RailsPulse::LikePattern.containing(RailsPulse::ControllerReference.normalize(route).downcase)
           scope.where(
             "LOWER(rails_pulse_routes.controller_action) LIKE :term #{RailsPulse::LikePattern::CLAUSE} " \
             "OR LOWER(rails_pulse_routes.path) LIKE :term #{RailsPulse::LikePattern::CLAUSE}",

@@ -361,12 +361,26 @@ module RailsPulse
         assert data["next_steps"].any? { |s| s.include?("rails_pulse_endpoint") }
       end
 
-      test "routes search is passed to the API and applied client-side" do
+      # The API reads a Ruby controller name as the recorded controller
+      # action, so the rows it returns need not contain the search text and
+      # are not filtered against it again here.
+      test "routes search is passed to the API and its matches are returned as they are" do
         c = client("/routes" => ROUTES_RESPONSE)
-        _, data = call(Tools::Routes, c, search: "checkout")
+        _, data = call(Tools::Routes, c, search: "Shop::CheckoutsController")
 
-        assert_equal "checkout", c.calls.first[1][:search]
-        assert_equal [ "/checkout" ], data["routes"].map { |r| r["path"] }
+        assert_equal "Shop::CheckoutsController", c.calls.first[1][:search]
+        assert_equal ROUTES_RESPONSE["data"].map { |r| r["path"] }, data["routes"].map { |r| r["path"] }
+      end
+
+      test "controller action inputs say a Ruby class name is accepted" do
+        descriptions = [
+          Tools::Routes.input_schema.to_h[:properties][:search][:description],
+          Tools::Routes.input_schema.to_h[:properties][:controller_action][:description],
+          Tools::Queries.input_schema.to_h[:properties][:route][:description],
+          Tools::Endpoint.input_schema.to_h[:properties][:endpoint][:description]
+        ]
+
+        descriptions.each { |description| assert_match(/Controller/, description) }
       end
 
       test "routes passes an exact path and controller action to the API" do

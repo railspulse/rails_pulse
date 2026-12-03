@@ -40,7 +40,9 @@ module RailsPulse
             route: {
               type: %w[integer string],
               description: "Restrict to SQL issued while serving one endpoint. A route_id from rails_pulse_routes " \
-                           "or rails_pulse_slow_requests, or a controller action or path to match on."
+                           "or rails_pulse_slow_requests, or a controller action or path to match on. A controller " \
+                           "action is accepted as the Ruby class name ('Api::V1::ClientsController#search') or as " \
+                           "recorded ('api/v1/clients#search')."
             },
             hashed_sql: {
               type: "string",
