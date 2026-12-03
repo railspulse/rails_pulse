@@ -132,7 +132,8 @@ def record_rails_pulse_migrations_applied
     puts "[RailsPulse] Marked migration #{version} as applied (schema already up to date)"
   end
 rescue => e
-  warn "[RailsPulse] Could not mark migrations as applied: #{e.message}"
+  # Not `warn`: an app run with -W0 would lose the only sign that recording failed.
+  $stderr.puts "[RailsPulse] Could not mark migrations as applied: #{e.message}"
 end
 
 namespace :rails_pulse do
