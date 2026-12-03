@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each route, query and job now stores a baseline of its normal P50, P90 and P95 over `config.baseline_window`, rebuilt daily by `RailsPulse::SummaryJob`, ready for automatic thresholds (#385). Upgrading adds columns, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until they exist.
 - `config.api_free_text = :redact` keeps exception and job error messages, and exception request URLs and parameters, out of the JSON API, the CLI and the MCP server, so an agent token can be limited to counts, timings and locations whatever was stored (#319).
 - A "TUI" button under the theme toggle switches the dashboard to a terminal-style look (monospace type, square corners, brand-yellow accents) in light or dark; the choice is remembered per browser.
+- The `rails_pulse_queries` MCP tool now returns a query's full SQL when called with its `hashed_sql`. Lists still show each statement on one line, cut to 300 characters, and mark the ones cut with `sql_truncated` (#481).
 
 ### Changed
 
