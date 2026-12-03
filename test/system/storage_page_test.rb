@@ -1,10 +1,19 @@
 require "test_helper"
 
 class StoragePageTest < ApplicationSystemTestCase
+  include HeartbeatFixtureHelpers
+
   fixtures :rails_pulse_routes, :rails_pulse_queries, :rails_pulse_summaries,
-           :rails_pulse_requests, :rails_pulse_operations
+           :rails_pulse_requests, :rails_pulse_operations, :rails_pulse_events
+
+  def teardown
+    travel_back
+    super
+  end
 
   test "dashboard storage panel links to the storage page" do
+    travel_to_heartbeat_fixtures
+
     visit_rails_pulse_path "/"
 
     assert_selector ".storage-panel-stats"
