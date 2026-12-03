@@ -178,7 +178,9 @@ comparison repeatable. A timestamp with no zone is read as UTC. Explicit bounds 
 `rails_pulse_exceptions`); any other window is `since`/`until`. A timestamp that is not ISO
 8601, an unknown period, a `since` in the future, or an `until` at or before `since` is an
 error naming the correction rather than a query. `rails_pulse_queries` takes `route` as the
-integer `route_id` the endpoint and slow-requests tools return, or as a string. The Cloud keys
+integer `route_id` the endpoint and slow-requests tools return, or as a string. Its lists cut
+each query's `sql` to 300 characters and set `sql_truncated` on the ones cut; a call with
+`hashed_sql` returns that query's SQL whole, as stored. The Cloud keys
 above are tool arguments too: `hashed_sql` on `rails_pulse_queries`, `fingerprint` on
 `rails_pulse_exceptions` (which then ignores `status` and the window), `path` and
 `controller_action` on `rails_pulse_routes`, `revision` on `rails_pulse_deployments`, and
