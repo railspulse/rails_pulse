@@ -207,6 +207,18 @@ module RailsPulse
       assert_nil config.deployment_token
     end
 
+    test "api_free_text defaults to :include and accepts :redact" do
+      assert_equal :include, Configuration.new.api_free_text
+      assert_equal :redact, build_config { self.api_free_text = :redact }.api_free_text
+    end
+
+    test "api_free_text rejects anything but :include or :redact" do
+      [ "redact", true, nil, :aggregates ].each do |value|
+        error = assert_raises(ArgumentError) { build_config { self.api_free_text = value } }
+        assert_match(/api_free_text must be one of :include, :redact/, error.message)
+      end
+    end
+
     test "track_jobs defaults to false" do
       config = Configuration.new
 

@@ -6,6 +6,10 @@ module RailsPulse
       class ExceptionGroupSerializerTest < ActiveSupport::TestCase
         fixtures :rails_pulse_exception_groups
 
+        teardown do
+          RailsPulse.configuration.api_free_text = :include
+        end
+
         test "serializes exception group fields" do
           group = rails_pulse_exception_groups(:resolved_group)
           result = ExceptionGroupSerializer.serialize(group)
@@ -28,6 +32,17 @@ module RailsPulse
 
           assert_equal %i[id fingerprint exception_class location message status occurrence_count
                           first_seen_at last_seen_at resolved_at preserve], result.keys
+        end
+
+        # Free Text Tests
+
+        test "replaces the message with the marker when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+          result = ExceptionGroupSerializer.serialize(rails_pulse_exception_groups(:resolved_group))
+
+          assert_equal FreeText::MARKER, result[:message]
+          assert_equal "ArgumentError", result[:exception_class]
+          assert_equal "app/models/order.rb#save", result[:location]
         end
       end
     end

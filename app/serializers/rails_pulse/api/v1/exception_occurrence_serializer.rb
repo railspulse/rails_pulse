@@ -6,11 +6,11 @@ module RailsPulse
           {
             id:             occurrence.id,
             exception_class: occurrence.exception_class,
-            message:        occurrence.message,
+            message:        FreeText.call(occurrence.message),
             occurred_at:    occurrence.occurred_at,
             request_method: occurrence.request_method,
-            request_url:    occurrence.request_url,
-            request_params: occurrence.request_params.presence,
+            request_url:    FreeText.call(occurrence.request_url),
+            request_params: FreeText.call(occurrence.request_params.presence),
             environment:    occurrence.environment,
             deploy_sha:     occurrence.deploy_sha,
             backtrace:      Array(occurrence.backtrace)

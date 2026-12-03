@@ -6,6 +6,10 @@ module RailsPulse
       class ExceptionOccurrenceSerializerTest < ActiveSupport::TestCase
         fixtures :rails_pulse_exception_groups, :rails_pulse_exception_occurrences
 
+        teardown do
+          RailsPulse.configuration.api_free_text = :include
+        end
+
         test "serializes occurrence fields including the parsed backtrace and params" do
           occurrence = rails_pulse_exception_occurrences(:occurrence_one)
           result = ExceptionOccurrenceSerializer.serialize(occurrence)
@@ -27,6 +31,27 @@ module RailsPulse
           assert_nil result[:request_url]
           assert_equal %i[id exception_class message occurred_at request_method request_url request_params
                           environment deploy_sha backtrace], result.keys
+        end
+
+        # Free Text Tests
+
+        test "replaces the message, URL and params with the marker when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+          result = ExceptionOccurrenceSerializer.serialize(rails_pulse_exception_occurrences(:occurrence_one))
+
+          assert_equal FreeText::MARKER, result[:message]
+          assert_equal FreeText::MARKER, result[:request_url]
+          assert_equal FreeText::MARKER, result[:request_params]
+          assert_equal "GET", result[:request_method]
+          assert_equal "app/controllers/posts_controller.rb", result[:backtrace].first["file"]
+        end
+
+        test "leaves fields with nothing recorded nil when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+          result = ExceptionOccurrenceSerializer.serialize(rails_pulse_exception_occurrences(:occurrence_zero_division))
+
+          assert_nil result[:request_params]
+          assert_nil result[:request_url]
         end
       end
     end

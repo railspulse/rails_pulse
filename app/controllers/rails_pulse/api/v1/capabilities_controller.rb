@@ -10,7 +10,10 @@ module RailsPulse
             environment: Rails.env.to_s,
             # Names the installation a response came from, so two profiles
             # pointed at staging and production cannot be confused.
-            application: application_name
+            application: application_name,
+            # Whether free-text fields come back as FreeText::MARKER, so a
+            # caller knows before reading any that it will not see them.
+            free_text: RailsPulse.configuration.api_free_text.to_s
           }
         end
 

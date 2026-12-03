@@ -62,6 +62,26 @@ end
 
 Capybara::Selenium::ChromeNode.prepend(CapybaraDetachedNodeFix)
 
+# Capybara resets Chrome between tests with the CDP command Storage.clearDataForOrigin
+# and origin "*". Chrome 158 validates that argument as a URL and answers "invalid
+# argument: * is not a valid URL", which errors every system test at teardown.
+#
+# Storage.clearCookies takes no origin and clears cookies everywhere. Local storage has no
+# all-origins command, so it is cleared for the Capybara server's origin, the only one the
+# suite visits.
+module CapybaraChromeWildcardOriginFix
+  def execute_cdp(cmd, params = {})
+    return super unless cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+    types = params[:storageTypes].to_s.split(",") - [ "cookies" ]
+    origin = Capybara.current_session.server&.base_url
+    super("Storage.clearCookies")
+    super(cmd, origin: origin, storageTypes: types.join(",")) if origin && types.any?
+  end
+end
+
+Capybara::Selenium::Driver::ChromeDriver.prepend(CapybaraChromeWildcardOriginFix)
+
 # Mocha 2.7.1 bug: ActionDispatch::SystemTestCase's after_teardown fires mocha_teardown
 # even when mocha_setup never ran. Mockery.teardown calls @instances.pop but @instances
 # is nil when setup was skipped, crashing with NoMethodError. Guard the class-level teardown.

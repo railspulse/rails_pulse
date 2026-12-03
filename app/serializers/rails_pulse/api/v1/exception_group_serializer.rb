@@ -8,7 +8,7 @@ module RailsPulse
             fingerprint:      group.fingerprint,
             exception_class:  group.exception_class,
             location:         group.location,
-            message:          group.message,
+            message:          FreeText.call(group.message),
             status:           group.status,
             occurrence_count: group.occurrence_count,
             first_seen_at:    group.first_seen_at,

@@ -15,6 +15,7 @@ module RailsPulse
 
         teardown do
           @run.destroy
+          RailsPulse.configuration.api_free_text = :include
         end
 
         test "serializes run fields with job name and queue" do
@@ -42,6 +43,23 @@ module RailsPulse
 
           assert_not result.key?(:arguments)
           assert_no_match(/user@example\.com/, result.to_json)
+        end
+
+        # Free Text Tests
+
+        test "replaces the error message with the marker when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+          result = JobRunSerializer.serialize(@run)
+
+          assert_equal FreeText::MARKER, result[:error_message]
+          assert_equal "RuntimeError", result[:error_class]
+        end
+
+        test "leaves a missing error message nil when free text is redacted" do
+          RailsPulse.configuration.api_free_text = :redact
+          @run.update!(error_message: nil)
+
+          assert_nil JobRunSerializer.serialize(@run)[:error_message]
         end
       end
     end
