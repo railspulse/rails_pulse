@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Navigation moves from the top bar into a left sidebar that can be collapsed to icons; the collapsed state is remembered per browser and restored without a flash on load.
 - The dashboard now opens with a status panel that says whether anything needs attention and which areas are affected, with the Needs Attention list directly beneath it and Deployments and Storage in a side column.
 - The dark theme is a warm charcoal instead of neutral grey, the theme toggle is labelled "Dark mode" or "Light mode" for the mode it switches to, and metric comparisons read "vs previous 7 days".
+- Dropped the `css-zero` development dependency: the base stylesheets and controllers that started from it are now maintained in the gem with their MIT attribution (#454). Gem development only; the built dashboard CSS is unchanged.
 
 ### Fixed
 
