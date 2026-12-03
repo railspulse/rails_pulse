@@ -27,7 +27,7 @@ echarts.use([
   CanvasRenderer
 ]);
 
-// CSS Zero Controllers
+// General-purpose UI controllers
 import ContextMenuController from "./controllers/context_menu_controller";
 import DatePickerController from "./controllers/datepicker_controller";
 import DialogController from "./controllers/dialog_controller";

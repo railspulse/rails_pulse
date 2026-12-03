@@ -9,7 +9,6 @@ const ROOT_DIR = path.dirname(__dirname);
 // Watch directories instead of individual files to handle Vim's safe-write behavior
 const WATCH_PATHS = [
   'app/assets/stylesheets/rails_pulse',
-  'vendor/css-zero',
   'app/javascript/rails_pulse',
   'app/views'
 ];
