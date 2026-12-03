@@ -30,6 +30,9 @@ module RailsPulse
         Match one route exactly by its path and controller action:
           --path /orders/:id --controller-action orders#show
 
+        A controller action is accepted as recorded (api/orders#show) or as the Ruby
+        class name (Api::OrdersController#show), for both --search and --controller-action.
+
         Add request stats for a time window (ISO 8601). Only routes with traffic
         in the window are returned, ordered by request count:
           --since 2026-06-01T00:00:00Z
@@ -47,7 +50,7 @@ module RailsPulse
       option :until,  type: :string,                  desc: "Include request stats at or before this time (ISO 8601)"
       option :search, type: :string,                  desc: "Filter by path or controller action substring"
       option :path,   type: :string,                  desc: "Exact route path"
-      option :controller_action, type: :string,       desc: "Exact controller action"
+      option :controller_action, type: :string,       desc: "Exact controller action (orders#show or OrdersController#show)"
       option :sort,   type: :string,                  desc: "Order stats by request_count, avg_duration, or error_count"
       option :json,   type: :boolean, default: false, desc: "Output raw JSON including meta envelope"
       def list
