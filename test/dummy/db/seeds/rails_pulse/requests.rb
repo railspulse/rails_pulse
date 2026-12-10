@@ -1,7 +1,34 @@
 module RailsPulse
   module Seeds
     module Requests
-      def self.seed!(routes, queries, request_count: 5000)
+      # Routes that owe their time to one expensive query, and the query each
+      # one runs. Every other route only runs cheap queries, so the queries
+      # index ranks a few clearly expensive statements above many cheap ones
+      # and a slow route leads to the query that explains it.
+      HEAVY_QUERIES = {
+        "/slow" => /LEFT JOIN tags/i,
+        "/api_complex" => /FROM \(SELECT/i,
+        "/search" => /LOWER\(title\)/i,
+        "/api/v1/search" => /LOWER\(title\)/i,
+        "/admin/dashboard" => /SUM\(posts\.view_count\)/i,
+        "/admin/users" => /SELECT DISTINCT users/i
+      }.freeze
+
+      # The route with an N+1: it lists posts and counts the comments of each
+      # one with its own query, so that query's page has an N+1 to report.
+      N_PLUS_ONE_ROUTE = "/api/v1/posts"
+      N_PLUS_ONE_QUERY = /COUNT\(\*\) FROM comments/i
+      N_PLUS_ONE_REPETITIONS = (18..42)
+
+      # The route that got slower with the latest deploy, and by how much.
+      REGRESSED_ROUTE = "/api_complex"
+      REGRESSION_FACTOR = 2.4
+
+      # regression_since: when the latest deploy went out. REGRESSED_ROUTE and
+      # its query are slower from then on, so the dashboard has a regression
+      # that lines up with a deploy marker.
+      def self.seed!(routes, queries, request_count: 5000, regression_since: nil)
+        @regression_since = regression_since
         print "Generating #{request_count} requests"
 
         start_time = SeedConfig.days_ago.days.ago
@@ -62,11 +89,14 @@ module RailsPulse
         base = case route.path
         when "/"           then rand(45..110)
         when "/fast"       then rand(5..18)
-        when "/slow"       then rand(190..460)
+        when "/slow"       then rand(700..1100)
         when "/error_prone" then rand(20..90)
-        when "/search"     then rand(50..160)
+        when "/search", "/api/v1/search" then rand(260..400)
         when "/api_simple" then rand(8..28)
-        when "/api_complex" then rand(90..220)
+        when "/api_complex" then rand(380..560)
+        when "/admin/dashboard" then rand(300..440)
+        when "/admin/users" then rand(220..340)
+        when N_PLUS_ONE_ROUTE then rand(170..260)
         when "/sign_in"    then rand(30..80)
         when "/up", "/health", "/robots.txt" then rand(1..5)
         else
@@ -90,7 +120,12 @@ module RailsPulse
         if slowdown_start && slowdown_end && occurred_at >= slowdown_start && occurred_at <= slowdown_end
           duration *= 3.0
         end
+        duration *= REGRESSION_FACTOR if regressed?(route, occurred_at)
         duration
+      end
+
+      def self.regressed?(route, occurred_at)
+        @regression_since && route.path == REGRESSED_ROUTE && occurred_at >= @regression_since
       end
 
       def self.calculate_response_size(route, status)
@@ -148,16 +183,21 @@ module RailsPulse
         else rand(3..8)
         end
 
+        heavy_query = heavy_query_for(route, queries)
+
         current_time = 0.0
-        operation_count.times do
-          operation_type = [ "sql", "template", "controller" ].sample
+        operation_count.times do |index|
+          # A heavy route runs its expensive query once per request.
+          operation_type = heavy_query && index.zero? ? "sql" : [ "sql", "template", "controller" ].sample
+          query = if operation_type == "sql"
+            heavy_query && index.zero? ? heavy_query : select_query(queries, operation_type)
+          end
           operation_duration = case operation_type
-          when "sql"        then rand(1..35)
+          when "sql"        then sql_duration(query, regressed: regressed?(route, occurred_at))
           when "template"   then rand(5..40)
           when "controller" then request.duration
           end
 
-          query = select_query(queries, operation_type)
           location = codebase_location(operation_type, query, route, request)
 
           attrs = {
@@ -179,25 +219,69 @@ module RailsPulse
 
           current_time += operation_duration
         end
+
+        create_n_plus_one(request, queries, occurred_at, current_time) if route.path == N_PLUS_ONE_ROUTE
       end
 
+      # The same query once per listed post, marked the way the tracker marks
+      # a query a request repeats.
+      def self.create_n_plus_one(request, queries, occurred_at, start_time)
+        query = queries.find { |q| q.normalized_sql.match?(N_PLUS_ONE_QUERY) }
+        return unless query
+
+        repetitions = rand(N_PLUS_ONE_REPETITIONS)
+        repetitions.times do
+          duration = sql_duration(query)
+          ::RailsPulse::Operation.create!(
+            request: request,
+            operation_type: "sql",
+            actual_sql: query.normalized_sql,
+            duration: duration,
+            codebase_location: sql_location(query),
+            start_time: start_time,
+            occurred_at: occurred_at,
+            repeated_query_group: query.normalized_sql,
+            repetition_count: repetitions
+          )
+          start_time += duration
+        end
+      end
+
+      def self.heavy_query_for(route, queries)
+        pattern = HEAVY_QUERIES[route.path]
+        pattern && queries.find { |q| q.normalized_sql.match?(pattern) }
+      end
+
+      def self.heavy?(query)
+        HEAVY_QUERIES.values.any? { |pattern| query.normalized_sql.match?(pattern) }
+      end
+
+      # The queries any route may run: everything but the expensive ones,
+      # which belong to the routes in HEAVY_QUERIES.
       def self.select_query(queries, operation_type)
         return nil unless operation_type == "sql"
 
-        # 70% complex queries for interesting analysis
-        if rand < 0.7
-          complex = queries.select do |q|
-            sql = q.normalized_sql
-            sql.include?("SELECT *") ||
-              (sql.match?(/^SELECT.*FROM/i) && !sql.include?("WHERE")) ||
-              sql.scan(/\bJOIN\b/i).length > 2 ||
-              sql.include?("(SELECT") ||
-              sql.scan(/\bAND\b|\bOR\b/i).length > 3
-          end
-          complex.any? ? complex.sample : queries.sample
-        else
-          queries.sample
+        @everyday_queries ||= queries.reject { |q| heavy?(q) }
+        @everyday_queries.sample
+      end
+
+      # Milliseconds for one execution. Each query shape has its own typical
+      # cost, against the default query thresholds (slow 100, very slow 500).
+      def self.sql_duration(query, regressed: false)
+        low, high = case query&.normalized_sql.to_s
+        when /LEFT JOIN tags/i                 then [ 380, 640 ]
+        when /FROM \(SELECT/i                  then regressed ? [ 520, 900 ] : [ 170, 310 ]
+        when /LOWER\(title\)/i                 then [ 120, 240 ]
+        when /SUM\(posts\.view_count\)/i       then [ 110, 190 ]
+        when /SELECT DISTINCT users/i          then [ 80, 150 ]
+        when /LEFT JOIN/i                      then [ 30, 75 ]
+        when /LIKE/i                           then [ 22, 60 ]
+        when /created_at [<>]/i                then [ 12, 38 ]
+        when /\A\s*(INSERT|UPDATE|DELETE)/i    then [ 3, 12 ]
+        when /COUNT\(/i, /ORDER BY/i           then [ 2, 9 ]
+        else [ 1, 5 ]
         end
+        rand(low..high)
       end
 
       def self.operation_label(operation_type, request)
