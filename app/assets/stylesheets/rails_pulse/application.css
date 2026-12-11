@@ -90,6 +90,15 @@ html[data-color-scheme="dark"] .input {
   vertical-align: middle;
 }
 
+/* Between a phone and a wide desktop the 380px label leaves the timeline
+   only a sliver of the row, so give some of it back. */
+@media (max-width: 1279px) {
+  .operations-label-cell {
+    width: 16rem;
+    max-width: 16rem;
+  }
+}
+
 /* On a phone the 380px label alone is wider than the screen, so the numbers
    a reader scans for land off to the right. Truncate it harder and keep
    Duration and Impact in view; the timeline still scrolls. */
@@ -211,6 +220,14 @@ html[data-color-scheme="dark"] .input {
 
 .flame-tick:last-child {
   transform: translateX(-100%);
+}
+
+/* Five labels do not fit along a phone-width axis: the last two run together.
+   The quarter marks are the ones a reader can do without. */
+@media (max-width: 640px) {
+  .flame-tick:nth-child(even) {
+    display: none;
+  }
 }
 
 .flame-tooltip {

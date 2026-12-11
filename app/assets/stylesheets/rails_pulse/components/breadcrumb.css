@@ -23,7 +23,10 @@
   span[aria-current="page"] {
     color: var(--color-text);
     font-weight: 500;
-    word-break: break-all;
+    /* A long SQL or class name has to be able to break, but only where no
+       word boundary fits; `anywhere` also lets the flex item shrink. */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   @media (min-width: 40rem) {

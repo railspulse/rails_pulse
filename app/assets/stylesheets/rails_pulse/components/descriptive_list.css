@@ -19,8 +19,9 @@
   overflow-wrap: break-word;
 }
 
-/* Below this the fixed 200px label column crowds out the value column */
-@container (max-width: 340px) {
+/* Below this the fixed 200px label column leaves the value column too narrow
+   for a timestamp or a class name to stay on one line */
+@container (max-width: 400px) {
   .descriptive-list {
     grid-template-columns: 1fr;
     gap: 0.125rem 0.5rem;
