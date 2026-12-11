@@ -18,20 +18,21 @@ OUTPUT_DIRS.forEach(output => {
 async function buildCSS() {
 
   try {
-    // CSS bundling order (as per ASSET_PIPELINE.md)
+    // CSS bundling order. The foundation reset must come first and the
+    // foundation utilities last, so utilities win over component rules.
     const cssOrder = [
-      // CSS Zero Reset
-      'vendor/css-zero/reset.css',
-      // CSS Zero Variables (9 component files)
-      'vendor/css-zero/colors.css',
-      'vendor/css-zero/sizes.css',
-      'vendor/css-zero/borders.css',
-      'vendor/css-zero/effects.css',
-      'vendor/css-zero/typography.css',
-      'vendor/css-zero/animations.css',
-      'vendor/css-zero/transforms.css',
-      'vendor/css-zero/transitions.css',
-      'vendor/css-zero/filters.css',
+      // Foundation reset
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/reset.css'),
+      // Foundation variables
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/colors.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/sizes.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/borders.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/effects.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/typography.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/animations.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/transforms.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/transitions.css'),
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/filters.css'),
       // Flatpickr CSS
       'vendor/flatpickr.css',
       // Rails Pulse Components
@@ -42,8 +43,8 @@ async function buildCSS() {
       path.join(ASSETS_DIR, 'rails_pulse/theme/tui.css'),
       // Rails Pulse Application CSS
       path.join(ASSETS_DIR, 'rails_pulse/application.css'),
-      // CSS Zero Utilities
-      'vendor/css-zero/utilities.css'
+      // Foundation utilities
+      path.join(ASSETS_DIR, 'rails_pulse/foundation/utilities.css')
     ];
 
     // Collect CSS content

@@ -12,7 +12,6 @@ gem "dotenv-rails", groups: [ :development, :test ]
 gem "rails_pulse", path: "../.."
 
 gem "puma", "7.2.1"
-gem "css-zero", "1.1.5"
 
 group :development, :test do
   gem "pry-byebug"
