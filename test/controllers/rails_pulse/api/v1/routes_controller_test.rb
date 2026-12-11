@@ -132,6 +132,21 @@ module RailsPulse
           assert_equal [ rails_pulse_routes(:api_users).id ], body["data"].map { |r| r["id"] }
         end
 
+        test "controller_action accepts a Ruby controller name" do
+          get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { controller_action: "Api::UsersController#index" }
+          body = JSON.parse(response.body)
+
+          assert_equal [ rails_pulse_routes(:api_users).id ], body["data"].map { |r| r["id"] }
+        end
+
+        test "search accepts a Ruby controller name" do
+          get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { search: "Api::UsersController" }
+          body = JSON.parse(response.body)
+
+          assert_equal [ rails_pulse_routes(:api_users).id ], body["data"].map { |r| r["id"] }
+          assert_equal 1, body["meta"]["total"]
+        end
+
         test "path and controller_action must both match" do
           get rails_pulse.api_v1_routes_path,
               headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },

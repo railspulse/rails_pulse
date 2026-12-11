@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The JSON API's controller action filters (`route` on queries and requests, `search` and `controller_action` on routes) now accept a Ruby controller name such as `Api::V1::ClientsController#search` as well as the recorded `api/v1/clients#search`, so the CLI and MCP tools find an endpoint by the name it has in the code (#480).
 - A request whose path is longer than 255 characters is now tracked on MySQL instead of being dropped with a "Data too long" error; the stored path, and the request URL stored with an exception, are cut to 255 characters, so long paths sharing that prefix group into one route (#446).
 - A request or job that renders an empty collection (`render @items` with nothing in it) no longer loses all of its recorded operations; an operation with no label can no longer discard the rest of its batch (#445).
 - On a separate-database install, `db:prepare` and `db:setup` no longer mark Rails Pulse migrations as applied on a database that already has Rails Pulse tables, so an upgrade's migrations run instead of being skipped and leaving columns missing. A fresh database still has them recorded (#444).

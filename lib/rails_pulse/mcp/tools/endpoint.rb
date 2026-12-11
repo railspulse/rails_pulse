@@ -21,8 +21,9 @@ module RailsPulse
           properties: {
             endpoint: {
               type: "string",
-              description: "Controller action (e.g. 'CheckoutController#create') or path (e.g. '/checkout'); " \
-                           "case-insensitive substring match. If unknown, use rails_pulse_routes first."
+              description: "Controller action, as the Ruby class name ('CheckoutController#create') or as recorded " \
+                           "('checkout#create'), or path (e.g. '/checkout'); case-insensitive substring match. " \
+                           "If unknown, use rails_pulse_routes first."
             },
             **Helpers.window_properties("last_7_days"),
             limit: {

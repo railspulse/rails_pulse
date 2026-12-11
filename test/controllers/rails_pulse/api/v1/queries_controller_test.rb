@@ -219,6 +219,41 @@ module RailsPulse
           assert_equal 2, body["meta"]["total"]
         end
 
+        test "route accepts a Ruby controller name for the stored controller action" do
+          seed_operations
+          other_route = RailsPulse::Route.create!(http_methods: '["GET"]', path: "/other", controller_action: "other#index")
+          other_request = RailsPulse::Request.create!(route: other_route, duration: 10.0, status: 200, is_error: false,
+            request_uuid: "drilldown-class-name", controller_action: "other#index", occurred_at: 1.hour.ago)
+          RailsPulse::Operation.insert_all!([ op(other_request, @users, 50.0, 1.hour.ago) ])
+
+          stored = route_filtered("api/users#index")
+          by_class = route_filtered("Api::UsersController#index")
+
+          refute_empty stored["data"]
+          assert_equal stored["data"], by_class["data"]
+          assert_equal stored["meta"]["total"], by_class["meta"]["total"]
+          assert_equal stored["data"], route_filtered("Api::UsersController")["data"]
+          assert_equal stored["data"], route_filtered("::Api::UsersController#index")["data"]
+        end
+
+        test "route still accepts an id, a path fragment and a stored controller action" do
+          seed_operations
+          expected = route_filtered("api/users#index")
+
+          assert_equal 2, expected["meta"]["total"]
+          assert_equal expected["data"], route_filtered(rails_pulse_routes(:api_users).id)["data"]
+          assert_equal expected["data"], route_filtered("/api/use")["data"]
+        end
+
+        # Only a whole constant path ending in Controller is read as a class
+        # name; anything else is matched as the text it is.
+        test "route leaves a value that is not a controller name unconverted" do
+          seed_operations
+
+          assert_equal 0, route_filtered("Api::Users#index")["meta"]["total"]
+          assert_equal 0, route_filtered("Api::UsersController#")["meta"]["total"]
+        end
+
         test "route implies a window so it works without since" do
           seed_operations
 
@@ -290,6 +325,13 @@ module RailsPulse
             op(request, @users, 180.0, now - 3.hours, codebase_location: "app/models/user.rb:7"),
             op(request, @users, 999.0, now - 3.days)
           ])
+        end
+
+        def route_filtered(route)
+          get rails_pulse.api_v1_queries_path,
+              headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+              params: { since: 1.day.ago.iso8601, route: route }
+          JSON.parse(response.body)
         end
 
         def op(request, query, duration, occurred_at, repetition_count: nil, codebase_location: nil)
