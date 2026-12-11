@@ -202,6 +202,42 @@ class RailsPulse::Middleware::RequestCollectorTest < ActiveSupport::TestCase
     assert_nil RailsPulse::Current.rails_pulse_operations
   end
 
+  # Long Path Tests
+
+  test "records a request whose unmatched path is longer than the path column" do
+    long_path = "/#{"a" * 299}"
+
+    assert_difference "RailsPulse::Request.count", 1 do
+      @collector.call(Rack::MockRequest.env_for(long_path))
+    end
+
+    route = RailsPulse::Request.order(:id).last.route
+
+    assert_equal 300, long_path.length
+    assert_equal 255, route.path.length
+    assert_equal long_path[0, 255], route.path
+  end
+
+  test "a second request to the same long path reuses its route" do
+    long_path = "/#{"a" * 299}"
+    @collector.call(Rack::MockRequest.env_for(long_path))
+
+    assert_no_difference "RailsPulse::Route.count" do
+      assert_difference "RailsPulse::Request.count", 1 do
+        @collector.call(Rack::MockRequest.env_for(long_path))
+      end
+    end
+
+    assert_equal 1, RailsPulse::Request.order(:id).last(2).map(&:route_id).uniq.size
+  end
+
+  test "a path of exactly 255 characters is stored whole" do
+    path = "/#{"b" * 254}"
+    @collector.call(Rack::MockRequest.env_for(path))
+
+    assert_equal path, RailsPulse::Request.order(:id).last.route.path
+  end
+
   # response_size_bytes Tests
 
   test "returns Content-Length header as integer when present" do

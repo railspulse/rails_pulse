@@ -106,6 +106,30 @@ module RailsPulse
           assert_equal body["data"].length, body["meta"]["total"]
         end
 
+        # Requests recorded today hold `api/users#index`; a caller reading the
+        # code passes the class name.
+        test "route accepts a Ruby controller name for the stored controller action" do
+          route = rails_pulse_routes(:api_users)
+          recorded = RailsPulse::Request.create!(route: route, duration: 10.0, status: 200, is_error: false,
+            request_uuid: "class-name-filter", controller_action: "api/users#index", occurred_at: 1.hour.ago)
+
+          get rails_pulse.api_v1_requests_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { route: "Api::UsersController#index" }
+          body = JSON.parse(response.body)
+
+          assert_equal [ recorded.id ], body["data"].map { |r| r["id"] }
+          assert_equal 1, body["meta"]["total"]
+        end
+
+        # Rows written by early versions hold the class name itself, so the
+        # value is matched as given as well as in its recorded form.
+        test "route given as a Ruby controller name still matches rows holding the class name" do
+          get rails_pulse.api_v1_requests_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { route: "UsersController#show" }
+          body = JSON.parse(response.body)
+
+          refute_empty body["data"]
+          body["data"].each { |r| assert_equal "UsersController#show", r["controller_action"] }
+        end
+
         test "route filters by the route's path" do
           get rails_pulse.api_v1_requests_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { route: "/api/users" }
           body = JSON.parse(response.body)

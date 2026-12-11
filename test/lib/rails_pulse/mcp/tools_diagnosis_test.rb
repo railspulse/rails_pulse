@@ -84,6 +84,15 @@ module RailsPulse
         StubClient.new(responses)
       end
 
+      # A wide SELECT list, which fills the tool's list length before the WHERE.
+      LONG_SQL = "SELECT #{(1..40).map { |n| "orders.column_#{n}" }.join(', ')} FROM orders WHERE orders.user_id = ?".freeze
+
+      # The long query first, then one short enough to be listed whole.
+      def long_sql_response
+        long = QUERIES_RESPONSE["data"].first.merge("id" => 7, "hashed_sql" => "e4d909c2", "normalized_sql" => LONG_SQL)
+        QUERIES_RESPONSE.merge("data" => [ long, QUERIES_RESPONSE["data"].first ])
+      end
+
       def call(tool, client, **args)
         result = tool.call(**args, server_context: { client: client })
         [ result, JSON.parse(result.content.first[:text]) ]
@@ -176,6 +185,61 @@ module RailsPulse
 
         assert data["next_steps"].any? { |s| s.include?("EXPLAIN") }
         assert data["next_steps"].any? { |s| s.include?("caching") }
+      end
+
+      test "queries cuts long SQL in a list and marks the entry as truncated" do
+        _, data = call(Tools::Queries, client("/queries" => long_sql_response))
+        long, short = data["queries"]
+
+        assert_equal "#{LONG_SQL[0, 300]}...", long["sql"]
+        assert long["sql_truncated"]
+        assert_equal "SELECT * FROM orders WHERE user_id = ?", short["sql"]
+        refute short["sql_truncated"]
+        assert data["next_steps"].any? { |s| s.include?("sql_truncated") && s.include?("hashed_sql") && s.include?("same period") }
+      end
+
+      test "queries returns the full SQL when called with hashed_sql" do
+        response = long_sql_response
+        response = response.merge("data" => [ response["data"].first ])
+        _, data = call(Tools::Queries, client("/queries" => response), hashed_sql: "e4d909c2")
+        query = data["queries"].first
+
+        assert_operator LONG_SQL.length, :>, 300
+        assert_equal LONG_SQL, query["sql"]
+        assert query["sql"].end_with?("WHERE orders.user_id = ?")
+        refute query["sql_truncated"]
+        assert data["next_steps"].none? { |s| s.include?("sql_truncated") }
+      end
+
+      test "queries returns the full SQL as stored, keeping its line breaks" do
+        stored = "SELECT * FROM orders -- recent only\nWHERE user_id = ?"
+        commented = QUERIES_RESPONSE["data"].first.merge("hashed_sql" => "e4d909c2", "normalized_sql" => stored)
+        response = QUERIES_RESPONSE.merge("data" => [ commented ])
+
+        _, looked_up = call(Tools::Queries, client("/queries" => response), hashed_sql: "e4d909c2")
+        _, listed = call(Tools::Queries, client("/queries" => response))
+
+        assert_equal stored, looked_up["queries"].first["sql"]
+        assert_equal "SELECT * FROM orders -- recent only WHERE user_id = ?", listed["queries"].first["sql"]
+      end
+
+      test "queries does not mark SQL of exactly the list length as truncated" do
+        sql = "SELECT #{'x' * 293}"
+        exact = QUERIES_RESPONSE["data"].first.merge("normalized_sql" => sql)
+        _, data = call(Tools::Queries, client("/queries" => QUERIES_RESPONSE.merge("data" => [ exact ])))
+        query = data["queries"].first
+
+        assert_equal 300, sql.length
+        assert_equal sql, query["sql"]
+        refute query["sql_truncated"]
+        assert data["next_steps"].none? { |s| s.include?("sql_truncated") }
+      end
+
+      test "queries says how to get the full SQL in its description and hashed_sql input" do
+        assert_includes Tools::Queries.description, "hashed_sql"
+        assert_includes Tools::Queries.description, "same period"
+        assert_includes Tools::Queries.input_schema.to_h[:properties][:hashed_sql][:description], "full SQL"
+        assert_includes Tools::Queries.input_schema.to_h[:properties][:hashed_sql][:description], "period"
       end
 
       test "queries handles no data" do
@@ -361,12 +425,26 @@ module RailsPulse
         assert data["next_steps"].any? { |s| s.include?("rails_pulse_endpoint") }
       end
 
-      test "routes search is passed to the API and applied client-side" do
+      # The API reads a Ruby controller name as the recorded controller
+      # action, so the rows it returns need not contain the search text and
+      # are not filtered against it again here.
+      test "routes search is passed to the API and its matches are returned as they are" do
         c = client("/routes" => ROUTES_RESPONSE)
-        _, data = call(Tools::Routes, c, search: "checkout")
+        _, data = call(Tools::Routes, c, search: "Shop::CheckoutsController")
 
-        assert_equal "checkout", c.calls.first[1][:search]
-        assert_equal [ "/checkout" ], data["routes"].map { |r| r["path"] }
+        assert_equal "Shop::CheckoutsController", c.calls.first[1][:search]
+        assert_equal ROUTES_RESPONSE["data"].map { |r| r["path"] }, data["routes"].map { |r| r["path"] }
+      end
+
+      test "controller action inputs say a Ruby class name is accepted" do
+        descriptions = [
+          Tools::Routes.input_schema.to_h[:properties][:search][:description],
+          Tools::Routes.input_schema.to_h[:properties][:controller_action][:description],
+          Tools::Queries.input_schema.to_h[:properties][:route][:description],
+          Tools::Endpoint.input_schema.to_h[:properties][:endpoint][:description]
+        ]
+
+        descriptions.each { |description| assert_match(/Controller/, description) }
       end
 
       test "routes passes an exact path and controller action to the API" do

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each route, query and job now stores a baseline of its normal P50, P90 and P95 over `config.baseline_window`, rebuilt daily by `RailsPulse::SummaryJob`, ready for automatic thresholds (#385). Upgrading adds columns, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until they exist.
 - `config.api_free_text = :redact` keeps exception and job error messages, and exception request URLs and parameters, out of the JSON API, the CLI and the MCP server, so an agent token can be limited to counts, timings and locations whatever was stored (#319).
 - A "TUI" button under the theme toggle switches the dashboard to a terminal-style look (monospace type, square corners, brand-yellow accents) in light or dark; the choice is remembered per browser.
+- The `rails_pulse_queries` MCP tool now returns a query's full SQL when called with its `hashed_sql`. Lists still show each statement on one line, cut to 300 characters, and mark the ones cut with `sql_truncated` (#481).
 
 ### Changed
 
@@ -28,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The JSON API's controller action filters (`route` on queries and requests, `search` and `controller_action` on routes) now accept a Ruby controller name such as `Api::V1::ClientsController#search` as well as the recorded `api/v1/clients#search`, so the CLI and MCP tools find an endpoint by the name it has in the code (#480).
+- A request whose path is longer than 255 characters is now tracked on MySQL instead of being dropped with a "Data too long" error; the stored path, and the request URL stored with an exception, are cut to 255 characters, so long paths sharing that prefix group into one route (#446).
+- A request or job that renders an empty collection (`render @items` with nothing in it) no longer loses all of its recorded operations; an operation with no label can no longer discard the rest of its batch (#445).
+- On a separate-database install, `db:prepare` and `db:setup` no longer mark Rails Pulse migrations as applied on a database that already has Rails Pulse tables, so an upgrade's migrations run instead of being skipped and leaving columns missing. A fresh database still has them recorded (#444).
 - A custom range ending exactly on an hour (or midnight) now treats that bound as exclusive, so a 15:00-to-15:00 selection charts 24 hourly buckets instead of 25 and the chart matches the displayed range (#337).
 - `rails generate rails_pulse:upgrade` now stamps copied migrations with a fresh timestamp instead of the gem's original one, so they run after the app's Rails Pulse install migration and `db:migrate` no longer fails on databases that have not run it yet (#420).
 - `rails_pulse:migrate_routes` no longer aborts when a recorded path isn't a valid URI (for example a scanner request like `/user[email]`); such routes count as skipped and the migration continues (#414).

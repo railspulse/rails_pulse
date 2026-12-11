@@ -94,6 +94,28 @@ module RailsPulse
       assert_equal "GET", occurrence.request_method
     end
 
+    test "cuts a request URL longer than its column to 255 characters" do
+      exception = make_exception(RuntimeError, "oops")
+      long_url = "/search?q=#{"a" * 290}"
+
+      assert_difference -> { ExceptionOccurrence.count }, 1 do
+        ExceptionCaptureService.capture(exception, request_url: long_url, request_method: "GET")
+      end
+
+      occurrence = ExceptionOccurrence.order(:created_at).last
+
+      assert_equal 300, long_url.length
+      assert_equal long_url[0, 255], occurrence.request_url
+    end
+
+    test "stores a request URL of exactly 255 characters whole" do
+      exception = make_exception(RuntimeError, "oops")
+      url = "/#{"a" * 254}"
+      ExceptionCaptureService.capture(exception, request_url: url, request_method: "GET")
+
+      assert_equal url, ExceptionOccurrence.order(:created_at).last.request_url
+    end
+
     test "stores environment on the occurrence" do
       exception = make_exception(RuntimeError, "oops")
       ExceptionCaptureService.capture(exception, environment: "staging")

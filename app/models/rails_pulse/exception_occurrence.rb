@@ -7,6 +7,10 @@ module RailsPulse
     serialize :backtrace, type: Array, coder: JSON
     serialize :request_params, type: Hash, coder: JSON
 
+    # The request_url column is a 255-character string, and MySQL rejects a
+    # longer value instead of cutting it.
+    MAX_REQUEST_URL_LENGTH = 255
+
     validates :exception_class, presence: true
     validates :occurred_at, presence: true
 
