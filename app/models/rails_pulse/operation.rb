@@ -49,13 +49,18 @@ module RailsPulse
     # insert_all! is used instead of individual creates to bypass ActiveRecord
     # callbacks and validations — normalisation and truncation are done inline above.
     # All rows must have the same key set, so keys are union-normalised before insert.
+    #
+    # The label column is NOT NULL and one failing row fails the whole
+    # statement, so a row that still has no label after normalisation is
+    # dropped and reported in a single log line; the rest of the batch is kept.
     def self.persist_bulk(ops, context)
       return if ops.empty?
 
       norm_cache, query_id_map = normalize_and_resolve(ops)
 
       now = Time.current
-      rows = ops.map do |op|
+      unlabeled = []
+      rows = ops.filter_map do |op|
         op = op.merge(context).merge(created_at: now, updated_at: now)
         if op[:operation_type] == "sql"
           sql_source = op[:actual_sql].presence || op[:label].presence
@@ -65,11 +70,18 @@ module RailsPulse
           end
         end
         op[:label] = op[:label]&.truncate(255)
+        if op[:label].blank?
+          unlabeled << op[:operation_type]
+          next
+        end
         # actual_sql is used for normalization above but should not be persisted
         # unless the user has opted in — it may contain unparameterized PII.
         op[:actual_sql] = nil unless RailsPulse.configuration.capture_actual_sql
         op
       end
+      log_unlabeled(unlabeled)
+      return if rows.empty?
+
       # insert_all! requires every row to have identical keys.
       # cache_hit defaults to false for non-cache operations so we don't send explicit nil
       # into a column that may carry a NOT NULL constraint from the add_diagnostic_fields migration.
@@ -77,6 +89,16 @@ module RailsPulse
       rows = rows.map { |r| all_keys.each_with_object({}) { |k, h| h[k] = r.fetch(k) { k == :cache_hit ? false : nil } } }
       insert_all!(rows)
     end
+
+    def self.log_unlabeled(operation_types)
+      return if operation_types.empty?
+
+      RailsPulse.logger.warn(
+        "Skipped #{operation_types.size} #{"operation".pluralize(operation_types.size)} " \
+        "with no label (#{operation_types.map(&:to_s).uniq.sort.join(", ")})"
+      )
+    end
+    private_class_method :log_unlabeled
 
     # The (query_id, duration) pairs of a batch's SQL operations, resolving
     # (or creating) the Query records exactly as persist_bulk would, without
