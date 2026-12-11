@@ -8,6 +8,10 @@ module RailsPulse
     has_many :requests, class_name: "RailsPulse::Request", foreign_key: "route_id", dependent: :restrict_with_exception
     has_many :summaries, as: :summarizable, class_name: "RailsPulse::Summary", dependent: :destroy
 
+    # The path column is a 255-character string, and MySQL rejects a longer
+    # value instead of cutting it.
+    MAX_PATH_LENGTH = 255
+
     # Validations
     validates :path, presence: true
     validates :http_methods, presence: true

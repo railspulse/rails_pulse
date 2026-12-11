@@ -117,6 +117,27 @@ module RailsPulse
       refute_includes result, ":action"
     end
 
+    test "cuts an unrecognized path to the length of the path column" do
+      result = normalize("/#{"a" * 299}", {})
+
+      assert_equal 255, result.length
+      assert_equal "/#{"a" * 254}", result
+    end
+
+    test "cuts a path that grows past the column once its params are named" do
+      # "/posts/7/" + 248 characters is 257 long; ":id" for "7" makes it 259.
+      result = normalize("/posts/7/#{"a" * 248}", { id: "7" })
+
+      # 255 - "/posts/:id/".length (11) = 244
+      assert_equal "/posts/:id/#{"a" * 244}", result
+    end
+
+    test "leaves a path of exactly 255 characters whole" do
+      path = "/#{"a" * 254}"
+
+      assert_equal path, normalize(path, {})
+    end
+
     test "class method delegates to instance" do
       class_result = RailsPulse::RoutePathNormalizer.normalize("/posts/5", { id: "5" })
       instance_result = RailsPulse::RoutePathNormalizer.new("/posts/5", { id: "5" }).normalize
