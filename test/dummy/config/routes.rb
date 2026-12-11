@@ -4,6 +4,7 @@ Rails.application.routes.draw do
   root "home#index"
 
   get "fast", to: "home#fast"
+  get "empty_collection", to: "home#empty_collection"
   get "slow", to: "home#slow"
   get  "errors",       to: "home#errors"
   post "errors/raise", to: "home#raise_error", as: :raise_error

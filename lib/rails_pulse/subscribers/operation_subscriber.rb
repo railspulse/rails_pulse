@@ -103,8 +103,10 @@ module RailsPulse
           when :sql
             actual_sql = clean_sql_label(payload[:sql])
             nil  # associate_query sets label from normalized SQL
-          when :template then relative_path(payload[:identifier] || payload[:template])
-          when :partial then relative_path(payload[:identifier] || payload[:partial])
+          # Rails gives no identifier when nothing was resolved to render, as
+          # for an empty collection, and the label column is NOT NULL.
+          when :template then relative_path(payload[:identifier] || payload[:template]) || event_name
+          when :partial then relative_path(payload[:identifier] || payload[:partial]) || event_name
           when :controller then "#{payload[:controller]}##{payload[:action]}"
           when :cache then payload[:key]
           else payload[label_key] || event_name

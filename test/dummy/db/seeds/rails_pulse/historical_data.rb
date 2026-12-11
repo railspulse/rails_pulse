@@ -22,7 +22,8 @@ module RailsPulse
         queries = Queries.seed!
         deployments = Deployments.seed!(days_ago: SeedConfig.days_ago)
 
-        Requests.seed!(routes, queries, request_count: SeedConfig.request_count)
+        Requests.seed!(routes, queries, request_count: SeedConfig.request_count,
+          regression_since: Array(deployments).last&.started_at)
 
         jobs = BackgroundJobs.seed!(queries)
         JobSummaries.seed!(jobs)
