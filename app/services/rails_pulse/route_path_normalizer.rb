@@ -11,9 +11,19 @@ module RailsPulse
       @path_params = path_params || {}
     end
 
+    # Cut to the length of the routes.path column. Every route lookup is by
+    # this value, so it is bounded here rather than at the insert: a lookup
+    # by the full path would never find the row stored under the cut one.
+    # Distinct paths sharing their first 255 characters share a route.
     def normalize
       return @path if @path.nil? || @path.empty?
 
+      template[0, RailsPulse::Route::MAX_PATH_LENGTH]
+    end
+
+    private
+
+    def template
       if route_params.empty?
         # No path params means the request missed the Rails router (404,
         # middleware short-circuit, mounted Rack app). Bucket dynamic segments
@@ -25,8 +35,6 @@ module RailsPulse
       segments = @path.split("/", -1)
       segments.map { |seg| substitute_segment(seg, value_to_keys) }.join("/")
     end
-
-    private
 
     def route_params
       @route_params ||= @path_params.reject { |k, _| SKIP_PARAMS.include?(k) }

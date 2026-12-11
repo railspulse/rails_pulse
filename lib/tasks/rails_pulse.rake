@@ -9,6 +9,8 @@ namespace :db do
       # Only load schema if using separate database setup
       if separate_database_setup?
         if schema_file.exist?
+          # Asked before the load, because afterwards the table exists on every database.
+          fresh_database = !rails_pulse_routes_table_exists?
           load schema_file
           puts "Rails Pulse schema loaded successfully"
           # Present only when the app ran rails_pulse:install_cloud.
@@ -17,10 +19,15 @@ namespace :db do
             load cloud_schema_file
             puts "Rails Pulse Cloud schema loaded successfully"
           end
-          # Record any copied migrations as already applied so they don't show as
-          # pending after a fresh schema load. The schema file creates all tables and
-          # columns directly, so the incremental migrations are logically already done.
-          record_rails_pulse_migrations_applied
+          # The schema file builds a fresh database complete, so the copied migrations
+          # are already done there and are recorded as applied. On an existing database
+          # it only creates missing tables and never alters one, so the migrations stay
+          # pending and db:migrate applies them.
+          if fresh_database
+            record_rails_pulse_migrations_applied
+          else
+            puts "[RailsPulse] Existing database: pending migrations were not marked as applied"
+          end
         else
           puts "Rails Pulse schema file not found. Run: rails generate rails_pulse:install --database=separate"
         end
@@ -77,10 +84,18 @@ def separate_database_setup?
   has_migration_files || has_db_config
 end
 
-# After a schema load, insert version numbers for any migration files already in
-# db/rails_pulse_migrate/ into schema_migrations so Rails does not report them as
-# pending. The schema already includes every column those migrations would add, so
-# running them would be a no-op — but Rails still needs the version recorded.
+# Whether the Rails Pulse database already holds the routes table, which every
+# install has and a database nothing has been loaded into does not.
+def rails_pulse_routes_table_exists?
+  return false unless defined?(RailsPulse::ApplicationRecord)
+
+  RailsPulse::ApplicationRecord.connection.table_exists?(:rails_pulse_routes)
+end
+
+# Insert the version of every migration file in db/rails_pulse_migrate/ into
+# schema_migrations so Rails does not report it as pending. Only correct straight
+# after the schema file has built a fresh database, which then has every table
+# and column those migrations would add.
 def record_rails_pulse_migrations_applied
   return unless defined?(RailsPulse::ApplicationRecord)
 
@@ -88,14 +103,6 @@ def record_rails_pulse_migrations_applied
   return unless migrations_path.exist?
 
   connection = RailsPulse::ApplicationRecord.connection
-
-  # Only record versions if the schema load actually created/updated tables.
-  # On an existing database, the schema file is a no-op, so marking migrations
-  # as applied would hide genuinely pending migrations.
-  unless connection.table_exists?(:rails_pulse_routes)
-    puts "[RailsPulse] Schema load did not create tables — skipping migration recording"
-    return
-  end
 
   # Create schema_migrations if this is a brand-new database that has not yet
   # had any migrations run against it (e.g. just after db:create).
@@ -109,18 +116,6 @@ def record_rails_pulse_migrations_applied
 
   Dir.glob("#{migrations_path}/*.rb").sort.each do |file|
     version = File.basename(file, ".rb").split("_").first
-    migration_name = File.basename(file, ".rb").sub(/\A\d+_/, "")
-
-    # For the 0.4.0 route-identity migrations, only record them as applied if
-    # the schema actually has the columns they would add. This prevents marking
-    # them applied on an existing DB where the schema load was a no-op.
-    if migration_name.include?("change_rails_pulse_routes") || migration_name.include?("null_action_unique_index")
-      unless connection.column_exists?(:rails_pulse_routes, :controller_action) &&
-             connection.column_exists?(:rails_pulse_routes, :http_methods)
-        puts "[RailsPulse] Skipping #{version} — route columns not present yet"
-        next
-      end
-    end
 
     next if connection.select_values(
       "SELECT version FROM schema_migrations WHERE version = #{connection.quote(version)}"

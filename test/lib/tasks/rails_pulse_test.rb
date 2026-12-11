@@ -309,40 +309,90 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     assert_includes err, "no deployment recorded for revision rake-none-1"
   end
 
-  # record_rails_pulse_migrations_applied tests
+  # db:schema:load_rails_pulse migration recording tests
+  #
+  # The fresh-database half of the rule needs the tables dropped, so it lives in
+  # test/migrations/schema_load_migration_recording_test.rb.
 
-  test "migration recording skips when schema load created no tables" do
-    with_temporary_migrations_dir("20260101000000_test_feature.rb" => "") do
-      conn = mock("connection")
-      conn.stubs(:table_exists?).with(:rails_pulse_routes).returns(false)
-      RailsPulse::ApplicationRecord.stubs(:connection).returns(conn)
+  test "load_rails_pulse leaves migrations unrecorded on an existing database" do
+    with_temporary_migrations_dir("20990101000000_test_feature.rb" => "") do
+      output = reenable_and_capture("db:schema:load_rails_pulse") do
+        Rake::Task["db:schema:load_rails_pulse"].invoke
+      end
 
-      output = capture_stdout { record_rails_pulse_migrations_applied }
-
-      assert_includes output, "skipping migration recording"
+      assert_includes output, "Rails Pulse schema loaded successfully"
+      assert_includes output, "pending migrations were not marked as applied"
+      assert_not_includes output, "Marked migration"
+      assert_not_includes recorded_migration_versions, "20990101000000"
     end
   end
 
-  test "migration recording marks plain migrations applied" do
-    with_temporary_migrations_dir("20260101000000_test_feature.rb" => "") do
-      conn = mock("connection")
-      conn.stubs(:table_exists?).with(:rails_pulse_routes).returns(true)
-      conn.stubs(:table_exists?).with(:schema_migrations).returns(true)
-      conn.stubs(:select_values).returns([])
-      conn.stubs(:quote).returns("'20260101000000'")
-      conn.expects(:execute).with("INSERT INTO schema_migrations (version) VALUES ('20260101000000')")
-      RailsPulse::ApplicationRecord.stubs(:connection).returns(conn)
+  test "load_rails_pulse leaves route migrations unrecorded on an existing database" do
+    with_temporary_migrations_dir(
+      "20990101000002_change_rails_pulse_routes_to_multi_verb_model.rb" => "",
+      "20990101000003_add_null_action_unique_index_to_routes.rb" => ""
+    ) do
+      reenable_and_capture("db:schema:load_rails_pulse") do
+        Rake::Task["db:schema:load_rails_pulse"].invoke
+      end
+
+      assert_not_includes recorded_migration_versions, "20990101000002"
+      assert_not_includes recorded_migration_versions, "20990101000003"
+    end
+  end
+
+  test "load_rails_pulse records migrations when the routes table was absent before the load" do
+    with_temporary_migrations_dir("20990101000000_test_feature.rb" => "") do
+      Object.any_instance.stubs(:rails_pulse_routes_table_exists?).returns(false)
+
+      output = reenable_and_capture("db:schema:load_rails_pulse") do
+        Rake::Task["db:schema:load_rails_pulse"].invoke
+      end
+
+      assert_includes output, "Marked migration 20990101000000 as applied"
+      assert_includes recorded_migration_versions, "20990101000000"
+    end
+  end
+
+  # record_rails_pulse_migrations_applied tests
+
+  test "migration recording marks every migration file applied" do
+    with_temporary_migrations_dir(
+      "20990101000000_test_feature.rb" => "",
+      "20990101000002_change_rails_pulse_routes_to_multi_verb_model.rb" => ""
+    ) do
+      output = capture_stdout { record_rails_pulse_migrations_applied }
+
+      assert_includes output, "Marked migration 20990101000000 as applied"
+      assert_includes output, "Marked migration 20990101000002 as applied"
+      assert_includes recorded_migration_versions, "20990101000000"
+      assert_includes recorded_migration_versions, "20990101000002"
+    end
+  end
+
+  test "migration recording leaves an already recorded version alone" do
+    with_temporary_migrations_dir("20990101000000_test_feature.rb" => "") do
+      capture_stdout { record_rails_pulse_migrations_applied }
 
       output = capture_stdout { record_rails_pulse_migrations_applied }
 
-      assert_includes output, "Marked migration 20260101000000 as applied"
+      assert_not_includes output, "Marked migration"
+      assert_equal 1, recorded_migration_versions.count("20990101000000")
     end
+  end
+
+  test "migration recording does nothing without a migrations directory" do
+    missing = Pathname.new(File.join(Dir.tmpdir, "rails_pulse_missing_#{SecureRandom.hex(4)}"))
+    Rails.root.stubs(:join).with("db/rails_pulse_migrate").returns(missing)
+
+    output = capture_stdout { record_rails_pulse_migrations_applied }
+
+    assert_empty output
   end
 
   test "migration recording creates the schema_migrations table when missing" do
     with_temporary_migrations_dir("20260101000000_test_feature.rb" => "") do
       conn = mock("connection")
-      conn.stubs(:table_exists?).with(:rails_pulse_routes).returns(true)
       conn.stubs(:table_exists?).with(:schema_migrations).returns(false)
       table = mock("table")
       table.stubs(:string).with(:version, null: false)
@@ -359,27 +409,9 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     end
   end
 
-  test "migration recording skips route migrations whose columns are absent" do
-    with_temporary_migrations_dir(
-      "20260610000002_change_rails_pulse_routes_to_multi_verb_model.rb" => ""
-    ) do
-      conn = mock("connection")
-      conn.stubs(:table_exists?).with(:rails_pulse_routes).returns(true)
-      conn.stubs(:table_exists?).with(:schema_migrations).returns(true)
-      conn.stubs(:column_exists?).with(:rails_pulse_routes, :controller_action).returns(false)
-      conn.stubs(:execute).never
-      RailsPulse::ApplicationRecord.stubs(:connection).returns(conn)
-
-      output = capture_stdout { record_rails_pulse_migrations_applied }
-
-      assert_includes output, "Skipping 20260610000002"
-    end
-  end
-
   test "migration recording warns when recording fails" do
     with_temporary_migrations_dir("20260101000000_test_feature.rb" => "") do
       conn = mock("connection")
-      conn.stubs(:table_exists?).with(:rails_pulse_routes).returns(true)
       conn.stubs(:table_exists?).with(:schema_migrations).returns(true)
       conn.stubs(:select_values).raises(StandardError, "boom")
       conn.stubs(:quote).returns("'20260101000000'")
@@ -430,11 +462,21 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     output.string
   end
 
+  def recorded_migration_versions
+    RailsPulse::ApplicationRecord.connection.select_values("SELECT version FROM schema_migrations")
+  end
+
   def with_temporary_migrations_dir(files)
     dir = Dir.mktmpdir
     files.each { |name, body| File.write(File.join(dir, name), body) }
     path = Pathname.new(dir)
     path.stubs(:exist?).returns(true)
+    # A stub on one argument rejects every other, so the schema files the task
+    # also asks Rails.root for are answered with their real paths.
+    %w[db/rails_pulse_schema.rb db/rails_pulse_cloud_schema.rb].each do |relative|
+      real = Pathname.new(File.join(Rails.root.to_s, relative))
+      Rails.root.stubs(:join).with(relative).returns(real)
+    end
     Rails.root.stubs(:join).with("db/rails_pulse_migrate").returns(path)
     yield
   ensure

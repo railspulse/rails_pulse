@@ -218,7 +218,7 @@ module RailsPulse
         exception_class: @exception.class.name,
         message:         sanitize_exception_message(@exception),
         backtrace:       frames,
-        request_url:     @request_url,
+        request_url:     @request_url&.to_s&.slice(0, ExceptionOccurrence::MAX_REQUEST_URL_LENGTH),
         request_method:  @request_method,
         request_params:  filtered_params,
         environment:     @environment,
