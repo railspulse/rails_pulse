@@ -46,7 +46,8 @@ header.
   `GET deployments` —
   index-only, paginated (`limit`, default 25, max 500; `offset`) and filterable by `since`/
   `until` (ISO 8601). Response shape is `{ data: [...], meta: { total:, limit:, offset: } }`.
-  `requests` also takes `route` (substring of the controller action or route path) and
+  `requests` also takes `route` (substring of the controller action or route path; see
+  below for the controller action forms) and
   `status` (`500` or `5xx`); `jobs` and `job_runs` take `job` (exact class name); `exceptions`
   lists exception groups filtered by `status` (`open`, `resolved`, `ignored`), `search` (substring of
   the class or location), and `sort` (`last_seen_at`, `first_seen_at`, `occurrence_count`), with
@@ -70,6 +71,15 @@ header.
   path. A request no route matched is stored under its raw path, so `path_prefix` with
   `status=404` lists the paths behind an unmatched-traffic spike; each request carries its
   `path`. Job names already had an exact lookup in `job`.
+- A controller action is recorded the way the router names it, `api/v1/clients#search`. Every
+  filter that matches one — `route` on `queries` and `requests`, `search` and
+  `controller_action` on `routes` — also accepts the Ruby class name,
+  `Api::V1::ClientsController#search` (or `Api::V1::ClientsController` alone where the filter
+  is a substring), and converts it before matching. Only a whole constant path ending in
+  `Controller` is converted; anything else matches as the text it is. The class name is
+  underscored with the host's inflections, as Rails does, so `API::ClientsController` works on
+  a host that declares the `API` acronym; a route whose controller segment does not round-trip
+  through a class name (`v_1/clients`) has to be given in its recorded form.
 - `queries` takes `route` — a route id, or a controller action or path to match on — and
   restricts the SQL to operations issued while serving that endpoint, which is how a caller
   gets from "this endpoint is slow" to "this is the SQL inside it". It implies a window the
@@ -178,9 +188,12 @@ comparison repeatable. A timestamp with no zone is read as UTC. Explicit bounds 
 `rails_pulse_exceptions`); any other window is `since`/`until`. A timestamp that is not ISO
 8601, an unknown period, a `since` in the future, or an `until` at or before `since` is an
 error naming the correction rather than a query. `rails_pulse_queries` takes `route` as the
-integer `route_id` the endpoint and slow-requests tools return, or as a string. Its lists cut
-each query's `sql` to 300 characters and set `sql_truncated` on the ones cut; a call with
-`hashed_sql` returns that query's SQL whole, as stored. The Cloud keys
+integer `route_id` the endpoint and slow-requests tools return, or as a string: a path, or a
+controller action in either form (`Api::V1::ClientsController#search` or
+`api/v1/clients#search`), as do `endpoint` on `rails_pulse_endpoint` and `search` and
+`controller_action` on `rails_pulse_routes`. Its lists cut each query's `sql` to 300
+characters and set `sql_truncated` on the ones cut; a call with `hashed_sql` returns that
+query's SQL whole, as stored. The Cloud keys
 above are tool arguments too: `hashed_sql` on `rails_pulse_queries`, `fingerprint` on
 `rails_pulse_exceptions` (which then ignores `status` and the window), `path` and
 `controller_action` on `rails_pulse_routes`, `revision` on `rails_pulse_deployments`, and

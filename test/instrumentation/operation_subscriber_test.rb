@@ -235,6 +235,32 @@ class OperationSubscriberTest < ActiveSupport::TestCase
     assert_equal "/app/views/users/_user.html.erb", operation[:label]
   end
 
+  test "labels a collection render with the event name when Rails gives no identifier" do
+    # Rendering an empty collection never resolves a template.
+    publish_event("render_collection.action_view", { identifier: nil, count: 0 })
+
+    operation = RailsPulse::Current.rails_pulse_operations.first
+
+    assert_equal "collection", operation[:operation_type]
+    assert_equal "render_collection.action_view", operation[:label]
+  end
+
+  test "labels a template render with the event name when the payload names no template" do
+    publish_event("render_template.action_view", {})
+
+    operation = RailsPulse::Current.rails_pulse_operations.first
+
+    assert_equal "render_template.action_view", operation[:label]
+  end
+
+  test "labels a partial render with the event name when the payload names no partial" do
+    publish_event("render_partial.action_view", { identifier: nil })
+
+    operation = RailsPulse::Current.rails_pulse_operations.first
+
+    assert_equal "render_partial.action_view", operation[:label]
+  end
+
   test "should capture cache operations" do
     payload = {
       key: "user/123/profile"

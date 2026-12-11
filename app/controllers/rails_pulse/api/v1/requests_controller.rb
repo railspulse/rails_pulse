@@ -27,15 +27,20 @@ module RailsPulse
 
         # Case-insensitive substring match on the request's controller action
         # or its route's path, so an agent can profile one endpoint without
-        # paging through every request in the window.
+        # paging through every request in the window. A Ruby controller name
+        # is matched both as given and as the controller action it is recorded
+        # as, because this column holds the class name on early rows.
         def apply_route_filter(scope)
           return scope unless params[:route].present?
 
-          term = RailsPulse::LikePattern.containing(params[:route].to_s.downcase)
+          patterns = RailsPulse::ControllerReference.terms(params[:route]).map do |value|
+            RailsPulse::LikePattern.containing(value.downcase)
+          end
+          clause = "LOWER(rails_pulse_requests.controller_action) LIKE ? #{RailsPulse::LikePattern::CLAUSE} " \
+                   "OR LOWER(rails_pulse_routes.path) LIKE ? #{RailsPulse::LikePattern::CLAUSE}"
           scope.joins(:route).where(
-            "LOWER(rails_pulse_requests.controller_action) LIKE :term #{RailsPulse::LikePattern::CLAUSE} " \
-            "OR LOWER(rails_pulse_routes.path) LIKE :term #{RailsPulse::LikePattern::CLAUSE}",
-            term: term
+            Array.new(patterns.size, clause).join(" OR "),
+            *patterns.flat_map { |pattern| [ pattern, pattern ] }
           )
         end
 

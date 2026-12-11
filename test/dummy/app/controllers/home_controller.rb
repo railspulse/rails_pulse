@@ -55,6 +55,13 @@ class HomeController < ApplicationController
     @latest_post = Post.order(created_at: :desc).first
   end
 
+  # Renders a collection with nothing in it, which Rails instruments without
+  # a template identifier.
+  def empty_collection
+    @total_posts = Post.count
+    @posts = Post.none
+  end
+
   # Slow query action - complex aggregations and joins
   def slow
     # Complex aggregation that takes time

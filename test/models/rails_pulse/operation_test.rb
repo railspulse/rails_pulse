@@ -348,9 +348,101 @@ class RailsPulse::OperationTest < ActiveSupport::TestCase
     end
   end
 
+  # persist_bulk Tests
+
+  test "persist_bulk inserts the labelled rows of a batch that has an unlabelled one" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [
+      bulk_operation(operation_type: "collection", label: nil),
+      bulk_operation(operation_type: "controller", label: "UsersController#index")
+    ]
+
+    assert_difference "RailsPulse::Operation.count", 1 do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+
+    assert_equal "UsersController#index", RailsPulse::Operation.order(:id).last.label
+  end
+
+  test "persist_bulk drops a row whose label is an empty string" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [
+      bulk_operation(operation_type: "cache_read", label: ""),
+      bulk_operation(operation_type: "controller", label: "UsersController#index")
+    ]
+
+    assert_difference "RailsPulse::Operation.count", 1 do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+  end
+
+  test "persist_bulk keeps a SQL row, which takes its label from the normalized query" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [ bulk_operation(operation_type: "sql", label: nil, actual_sql: "SELECT * FROM widgets WHERE id = 7") ]
+
+    assert_difference "RailsPulse::Operation.count", 1 do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+
+    assert_equal "SELECT * FROM widgets WHERE id = ?", RailsPulse::Operation.order(:id).last.label
+  end
+
+  test "persist_bulk logs dropped rows once per batch" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [
+      bulk_operation(operation_type: "collection", label: nil),
+      bulk_operation(operation_type: "cache_read", label: nil),
+      bulk_operation(operation_type: "controller", label: "UsersController#index")
+    ]
+
+    log = capture_rails_pulse_log do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+
+    assert_equal 1, log.lines.size
+    assert_includes log, "2 operations"
+    assert_includes log, "cache_read, collection"
+  end
+
+  test "persist_bulk logs nothing when every row has a label" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [ bulk_operation(operation_type: "controller", label: "UsersController#index") ]
+
+    log = capture_rails_pulse_log do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+
+    assert_empty log
+  end
+
+  # Edge Cases
+
+  test "persist_bulk inserts nothing when no row has a label" do
+    request = rails_pulse_requests(:users_request_1)
+    ops = [ bulk_operation(operation_type: "collection", label: nil) ]
+
+    assert_no_difference "RailsPulse::Operation.count" do
+      RailsPulse::Operation.persist_bulk(ops, { request_id: request.id })
+    end
+  end
+
   private
 
   def sql_op(sql, duration:)
     { operation_type: "sql", actual_sql: sql, label: sql, duration: duration }
+  end
+
+  def bulk_operation(**attributes)
+    { duration: 1.5, start_time: 1_700_000_000.0, occurred_at: Time.current }.merge(attributes)
+  end
+
+  def capture_rails_pulse_log
+    original = RailsPulse.configuration.logger
+    output = StringIO.new
+    RailsPulse.configuration.logger = Logger.new(output)
+    yield
+    output.string
+  ensure
+    RailsPulse.configuration.logger = original
   end
 end

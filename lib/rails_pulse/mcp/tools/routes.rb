@@ -19,7 +19,8 @@ module RailsPulse
             **Helpers.window_properties("last_7_days"),
             search: {
               type: "string",
-              description: "Case-insensitive substring match on path or controller action (e.g. 'checkout')"
+              description: "Case-insensitive substring match on path or controller action (e.g. 'checkout'). " \
+                           "A Ruby class name ('Api::OrdersController') is matched as the recorded 'api/orders'."
             },
             path: {
               type: "string",
@@ -28,7 +29,8 @@ module RailsPulse
             },
             controller_action: {
               type: "string",
-              description: "Exact controller action, e.g. 'orders#show'"
+              description: "Exact controller action, as recorded ('api/orders#show') or as the Ruby class name " \
+                           "('Api::OrdersController#show')"
             },
             limit: {
               type: "integer",
@@ -55,7 +57,6 @@ module RailsPulse
             result = client.get("/routes", params)
 
             routes = (result["data"] || []).map { |r| format_route(r) }
-            routes.select! { |r| matches?(r, search) } if search
 
             {
               window: window,
@@ -64,7 +65,7 @@ module RailsPulse
               routes: routes,
               summary: build_summary(routes, search),
               next_steps: [
-                "Pass a route's controller_action (e.g. 'CheckoutController#create') to rails_pulse_endpoint for a full profile.",
+                "Pass a route's controller_action (e.g. 'checkouts#create') to rails_pulse_endpoint for a full profile.",
                 "Routes with traffic but no controller_action are usually engine or Rack endpoints."
               ]
             }
@@ -83,11 +84,6 @@ module RailsPulse
             error_count: stats["error_count"],
             tags: route["tags"]
           }
-        end
-
-        private_class_method def self.matches?(route, search)
-          term = search.downcase
-          route[:path].to_s.downcase.include?(term) || route[:controller_action].to_s.downcase.include?(term)
         end
 
         private_class_method def self.build_summary(routes, search)

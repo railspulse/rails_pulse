@@ -54,10 +54,13 @@ The upgrade generator refreshes the host's copy when it has one and never adds i
 
 ## Separate database hosts
 
-`config.connects_to` reroutes every model; without it the separate database is created and stays empty. `schema_dump: false` on the `rails_pulse` entry is required or Rails dumps `db/rails_pulse_structure.sql` and `db:migrate` fails on reload. `database_tasks` must stay enabled for `db:migrate:rails_pulse`. `lib/tasks/rails_pulse.rake` hooks `db:prepare` to load the schema file on that connection. `SummaryService` opens its transaction on the Rails Pulse connection, not the primary; anything else that writes in a transaction must do the same.
+`config.connects_to` reroutes every model; without it the separate database is created and stays empty. `schema_dump: false` on the `rails_pulse` entry is required or Rails dumps `db/rails_pulse_structure.sql` and `db:migrate` fails on reload. `database_tasks` must stay enabled for `db:migrate:rails_pulse`. `lib/tasks/rails_pulse.rake` hooks `db:prepare` and `db:setup` to load the schema file on that connection (`db:schema:load_rails_pulse`). `SummaryService` opens its transaction on the Rails Pulse connection, not the primary; anything else that writes in a transaction must do the same.
+
+That load records the migrations in `db/rails_pulse_migrate` as applied only on a fresh database, which is one where `rails_pulse_routes` did not exist before the load: the schema file has just built every table complete, so the migrations have nothing left to do. On an existing database the schema file still runs, creating any table that is missing (and the Cloud tables when their schema file is present), but it never alters a table and records nothing. The migrations stay pending, `db:migrate` applies them, and the ones whose tables the schema file just created are no-ops because of their guards.
 
 ## Testing migrations
 
 - `rake test` excludes `test/migrations/` and runs it afterwards in its own process, because the upgrade test rebuilds the database from a v0.2.7 snapshot and destroys fixtures for anything that follows. Never run a bare `rails test` across the repo.
+- `test/migrations/schema_load_migration_recording_test.rb` covers the recording rule above from a fresh database and from the v0.3.3 baseline.
 - Baselines live in `test/support/schemas/` (`v0_2_7`, `v0_3_1`, `v0_3_2`, `v0_3_3`). Add one when a release has a schema no existing baseline covers.
 - `bin/test_separate_database_upgrade` boots the dummy app with `config.connects_to`, loads a baseline into the separate database and runs upgrade generator, `db:migrate:rails_pulse`, `rails_pulse:migrate_routes` and `rails_pulse:status` end to end. CI runs it on SQLite and PostgreSQL; run it locally before any release that adds a migration.
