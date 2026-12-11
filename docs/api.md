@@ -191,7 +191,10 @@ error naming the correction rather than a query. `rails_pulse_queries` takes `ro
 integer `route_id` the endpoint and slow-requests tools return, or as a string: a path, or a
 controller action in either form (`Api::V1::ClientsController#search` or
 `api/v1/clients#search`), as do `endpoint` on `rails_pulse_endpoint` and `search` and
-`controller_action` on `rails_pulse_routes`. The Cloud keys
+`controller_action` on `rails_pulse_routes`. Its lists cut each query's `sql` to 300
+characters and set `sql_truncated` on the ones cut; a call with `hashed_sql` returns that
+query's SQL whole, as stored. That call is still bound to its window and finds only a query
+that ran in it, so it takes the same `period` or `since`/`until` as the list. The Cloud keys
 above are tool arguments too: `hashed_sql` on `rails_pulse_queries`, `fingerprint` on
 `rails_pulse_exceptions` (which then ignores `status` and the window), `path` and
 `controller_action` on `rails_pulse_routes`, `revision` on `rails_pulse_deployments`, and

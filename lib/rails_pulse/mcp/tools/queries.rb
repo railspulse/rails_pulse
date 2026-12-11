@@ -4,12 +4,16 @@ module RailsPulse
       class Queries < ::MCP::Tool
         extend Helpers
 
+        # How much of each statement a list carries. A lookup by hashed_sql
+        # returns the statement whole.
         SQL_LENGTH = 300
         MAX_PAGE = 500
 
         tool_name "rails_pulse_queries"
         description "Find the most expensive SQL queries for a time period: execution count, average/max/total time, " \
-                    "and N+1 detection. Use this to see which queries are worth optimising."
+                    "and N+1 detection. Use this to see which queries are worth optimising. A list cuts each " \
+                    "query's sql to #{SQL_LENGTH} characters and sets sql_truncated on the ones it cut; call again " \
+                    "with a query's hashed_sql and the same period (or since/until) to get its full SQL."
 
         annotations(
           read_only_hint: true,
@@ -46,7 +50,9 @@ module RailsPulse
             },
             hashed_sql: {
               type: "string",
-              description: "Exact hashed_sql of one query, as returned by this tool or by Rails Pulse Cloud"
+              description: "Exact hashed_sql of one query, as returned by this tool or by Rails Pulse Cloud. " \
+                           "Returns that query with its full SQL rather than the first #{SQL_LENGTH} characters. " \
+                           "Only finds a query that ran in the window, so pass the period (or since/until) it was listed with."
             }
           }
         )
@@ -63,7 +69,7 @@ module RailsPulse
             params[:hashed_sql] = hashed_sql if hashed_sql
             result = client.get("/queries", params)
 
-            queries = (result["data"] || []).map { |q| format_query(q) }
+            queries = (result["data"] || []).map { |q| format_query(q, full_sql: !hashed_sql.nil?) }
             queries = queries.select { |q| q[:n_plus_one][:likely] }.first(limit) if n_plus_one_only
 
             payload = {
@@ -83,17 +89,26 @@ module RailsPulse
         # an N+1 however often it appears.
         TRANSACTION_STATEMENT = /\A(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i
 
-        private_class_method def self.format_query(query)
+        private_class_method def self.format_query(query, full_sql:)
           stats = query["stats"] || {}
           analysis = query["n_plus_one"] || {}
           repetition = stats["max_repetition_count"].to_i
-          sql = query["normalized_sql"].to_s.gsub(/\s+/, " ").strip
+          stored_sql = query["normalized_sql"].to_s
+          sql = stored_sql.gsub(/\s+/, " ").strip
           repeated = repetition > 1 && !sql.match?(TRANSACTION_STATEMENT)
+          truncated = !full_sql && sql.length > SQL_LENGTH
+          # A list entry is one line. The full statement keeps its line breaks,
+          # because joining lines would run a `--` comment into the SQL after it.
+          shown_sql = if full_sql then stored_sql
+          elsif truncated then truncate(sql, SQL_LENGTH)
+          else sql
+          end
 
           {
             id: query["id"],
             hashed_sql: query["hashed_sql"],
-            sql: truncate(sql, SQL_LENGTH),
+            sql: shown_sql,
+            sql_truncated: truncated,
             executions: stats["executions"],
             avg_duration_ms: stats["avg_duration_ms"],
             max_duration_ms: stats["max_duration_ms"],
@@ -134,6 +149,11 @@ module RailsPulse
           end
           if queries.any? { |q| q[:source_locations].any? }
             steps << "source_locations names the file and line each query was issued from — start there rather than searching for the SQL."
+          end
+          if queries.any? { |q| q[:sql_truncated] }
+            steps << "sql is cut to #{SQL_LENGTH} characters where sql_truncated is true — call rails_pulse_queries again " \
+                     "with that query's hashed_sql and the same period (or since/until) to get its full SQL, " \
+                     "including the WHERE and JOIN clauses."
           end
           steps << "Use rails_pulse_endpoint to see which endpoints are slow and correlate with these queries."
           steps
