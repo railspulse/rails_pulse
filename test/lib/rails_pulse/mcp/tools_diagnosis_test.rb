@@ -195,7 +195,7 @@ module RailsPulse
         assert long["sql_truncated"]
         assert_equal "SELECT * FROM orders WHERE user_id = ?", short["sql"]
         refute short["sql_truncated"]
-        assert data["next_steps"].any? { |s| s.include?("sql_truncated") && s.include?("hashed_sql") }
+        assert data["next_steps"].any? { |s| s.include?("sql_truncated") && s.include?("hashed_sql") && s.include?("same period") }
       end
 
       test "queries returns the full SQL when called with hashed_sql" do
@@ -237,7 +237,9 @@ module RailsPulse
 
       test "queries says how to get the full SQL in its description and hashed_sql input" do
         assert_includes Tools::Queries.description, "hashed_sql"
+        assert_includes Tools::Queries.description, "same period"
         assert_includes Tools::Queries.input_schema.to_h[:properties][:hashed_sql][:description], "full SQL"
+        assert_includes Tools::Queries.input_schema.to_h[:properties][:hashed_sql][:description], "period"
       end
 
       test "queries handles no data" do

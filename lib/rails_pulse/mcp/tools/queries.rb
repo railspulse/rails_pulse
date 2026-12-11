@@ -13,7 +13,7 @@ module RailsPulse
         description "Find the most expensive SQL queries for a time period: execution count, average/max/total time, " \
                     "and N+1 detection. Use this to see which queries are worth optimising. A list cuts each " \
                     "query's sql to #{SQL_LENGTH} characters and sets sql_truncated on the ones it cut; call again " \
-                    "with a query's hashed_sql to get its full SQL."
+                    "with a query's hashed_sql and the same period (or since/until) to get its full SQL."
 
         annotations(
           read_only_hint: true,
@@ -51,7 +51,8 @@ module RailsPulse
             hashed_sql: {
               type: "string",
               description: "Exact hashed_sql of one query, as returned by this tool or by Rails Pulse Cloud. " \
-                           "Returns that query with its full SQL rather than the first #{SQL_LENGTH} characters."
+                           "Returns that query with its full SQL rather than the first #{SQL_LENGTH} characters. " \
+                           "Only finds a query that ran in the window, so pass the period (or since/until) it was listed with."
             }
           }
         )
@@ -151,7 +152,8 @@ module RailsPulse
           end
           if queries.any? { |q| q[:sql_truncated] }
             steps << "sql is cut to #{SQL_LENGTH} characters where sql_truncated is true — call rails_pulse_queries again " \
-                     "with that query's hashed_sql to get its full SQL, including the WHERE and JOIN clauses."
+                     "with that query's hashed_sql and the same period (or since/until) to get its full SQL, " \
+                     "including the WHERE and JOIN clauses."
           end
           steps << "Use rails_pulse_endpoint to see which endpoints are slow and correlate with these queries."
           steps
