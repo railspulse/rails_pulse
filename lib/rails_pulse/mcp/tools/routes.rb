@@ -81,6 +81,7 @@ module RailsPulse
             controller_action: route["controller_action"],
             request_count: stats["request_count"],
             avg_duration_ms: stats["avg_duration_ms"],
+            p95_duration_ms: stats.dig("distribution", "p95_ms"),
             error_count: stats["error_count"],
             tags: route["tags"]
           }

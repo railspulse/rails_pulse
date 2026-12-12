@@ -60,9 +60,14 @@ module RailsPulse
 
           queries = RailsPulse::Query.where(id: rows.map(&:query_id)).index_by(&:id)
           locations = source_locations(base, rows.map(&:query_id))
+          distributions = if params[:route].present?
+            {}
+          else
+            RailsPulse::WindowDistribution.queries(range).call(rows.map(&:query_id))
+          end
           data = rows.filter_map do |row|
             query = queries[row.query_id]
-            QuerySerializer.serialize(query, stats: stats_for(row, locations[row.query_id])) if query
+            QuerySerializer.serialize(query, stats: stats_for(row, locations[row.query_id], distributions[row.query_id])) if query
           end
 
           render json: { data: data, meta: apply_sampled_detail({ total: total, limit: limit, offset: offset }) }
@@ -108,7 +113,7 @@ module RailsPulse
           end
         end
 
-        def stats_for(row, locations)
+        def stats_for(row, locations, distribution)
           {
             executions:           row.executions.to_i,
             avg_duration_ms:      row.avg_duration.to_f.round(1),
@@ -116,8 +121,13 @@ module RailsPulse
             total_duration_ms:    row.total_duration.to_f.round(1),
             max_repetition_count: row.max_repetition_count&.to_i,
             source_locations:     locations || []
-          }
+          }.merge(distribution: distribution ? distribution_json(distribution) : { note: ROUTE_DISTRIBUTION_NOTE })
         end
+
+        # Summaries and their histograms are kept per query, not per query and
+        # route.
+        ROUTE_DISTRIBUTION_NOTE = "Omitted: percentiles are kept per query across every route, not per route. " \
+          "Call without route for this query's percentiles over the window.".freeze
       end
     end
   end

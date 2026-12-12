@@ -203,6 +203,7 @@ RailsPulse::Schema = lambda do |connection|
       t.float :p99_duration, comment: "99th percentile duration"
       t.float :total_duration, comment: "Total duration in milliseconds"
       t.float :stddev_duration, comment: "Standard deviation of duration"
+      t.text :histogram, comment: "JSON of DurationHistogram bucket index => count, merged across periods for window percentiles"
 
       # Request/Route specific metrics
       t.integer :error_count, default: 0, comment: "Number of error responses (5xx)"

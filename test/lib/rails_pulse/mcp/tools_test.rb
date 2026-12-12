@@ -559,6 +559,64 @@ module RailsPulse
         refute_includes data.keys, "matched_routes"
       end
 
+      # The page of requests is the newest ones; the route's own stats cover
+      # the whole window, so the profile's latency comes from them.
+      ONE_ROUTE_REQUESTS = {
+        "data" => [
+          { "id" => 1, "route_id" => 7, "path" => "/users", "controller_action" => "users#index", "duration" => 100.0,
+            "status" => 200, "is_error" => false, "occurred_at" => "2026-06-01T12:00:00Z" },
+          { "id" => 2, "route_id" => 7, "path" => "/users", "controller_action" => "users#index", "duration" => 120.0,
+            "status" => 500, "is_error" => true, "occurred_at" => "2026-06-01T12:01:00Z" }
+        ],
+        "meta" => { "total" => 600 }
+      }.freeze
+
+      def window_route(stats)
+        { "data" => [ { "id" => 3, "path" => "/users", "stats" => {} }, { "id" => 7, "path" => "/users", "stats" => stats } ] }
+      end
+
+      test "endpoint reads latency over the whole window from the route's distribution" do
+        stats = { "request_count" => 2, "avg_duration_ms" => 110.0, "error_count" => 1,
+                  "distribution" => { "avg_ms" => 583.3, "min_ms" => 90.0, "max_ms" => 3100.0, "p50_ms" => 100.0,
+                                      "p95_ms" => 3000.0, "p99_ms" => 3050.0, "count" => 600, "basis" => "approximate",
+                                      "since" => "2026-06-01T00:00:00Z", "until" => "2026-06-08T00:00:00Z" } }
+        ctx = server_context("/requests" => ONE_ROUTE_REQUESTS, "/routes" => window_route(stats))
+        data = JSON.parse(Tools::Endpoint.call(endpoint: "users#index", server_context: ctx).content.first[:text])
+
+        path, params = ctx[:client].calls.last
+
+        assert_equal "/routes", path
+        assert_equal "/users", params[:path]
+        assert params[:since]
+        assert_in_delta 3000.0, data["latency"]["p95_ms"]
+        assert_in_delta 3100.0, data["latency"]["max_ms"]
+        assert_equal "approximate", data["latency"]["basis"]
+        assert_includes data["latency"]["computed_over"], "600 requests from 2026-06-01T00:00:00Z"
+        assert_includes data["summary"], "600 requests,"
+        assert data["next_steps"].any? { |step| step.include?("within about 5%") }
+        refute data["next_steps"].any? { |step| step.include?("sampled requests") }
+      end
+
+      test "endpoint keeps the sampled percentiles, labelled, when the API withholds the window's" do
+        stats = { "request_count" => 600, "avg_duration_ms" => 583.3, "error_count" => 30,
+                  "distribution" => { "note" => "Omitted: part of this window was summarized before summaries stored duration histograms." } }
+        ctx = server_context("/requests" => ONE_ROUTE_REQUESTS, "/routes" => window_route(stats))
+        data = JSON.parse(Tools::Endpoint.call(endpoint: "users#index", server_context: ctx).content.first[:text])
+
+        assert_includes data["latency"]["computed_over"], "2 most recent"
+        assert_includes data["latency"]["percentiles_note"], "histograms"
+        assert data["next_steps"].any? { |step| step.include?("histograms") }
+      end
+
+      test "endpoint asks for no route stats when the name matched several routes" do
+        mixed = { "data" => ONE_ROUTE_REQUESTS["data"] + [ ONE_ROUTE_REQUESTS["data"].first.merge("route_id" => 9) ],
+                  "meta" => { "total" => 3 } }
+        ctx = server_context("/requests" => mixed)
+        Tools::Endpoint.call(endpoint: "/users", server_context: ctx)
+
+        assert_equal [ "/requests" ], ctx[:client].calls.map(&:first)
+      end
+
       test "endpoint includes latency percentiles" do
         ctx = server_context("/requests" => REQUESTS_RESPONSE)
         result = Tools::Endpoint.call(endpoint: "HomeController#index", server_context: ctx)

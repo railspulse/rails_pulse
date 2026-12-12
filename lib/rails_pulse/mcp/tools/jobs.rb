@@ -87,6 +87,7 @@ module RailsPulse
             failure_rate: stats["failure_rate"].to_f.round(1),
             avg_ms: stats["avg_duration"]&.to_f&.round(1),
             max_ms: stats["max_duration"]&.to_f&.round(1),
+            p50_ms: stats.dig("distribution", "p50_ms")&.to_f&.round(1),
             p95_ms: stats["p95_duration"]&.to_f&.round(1),
             p99_ms: stats["p99_duration"]&.to_f&.round(1)
           }

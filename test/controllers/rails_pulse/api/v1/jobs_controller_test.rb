@@ -198,6 +198,41 @@ module RailsPulse
           assert_includes report["stats"]["percentiles_note"], "cannot be combined"
         end
 
+        # Each period's histogram is kept with its summary, so a window over
+        # several periods gets percentiles of its whole distribution.
+        test "percentiles across several periods are merged from the summaries' histograms" do
+          job = RailsPulse::Job.create!(name: "WindowedJob", queue_name: "default")
+          hour = 3.hours.ago.beginning_of_hour
+          { hour => [ 100.0, 200.0 ], hour + 1.hour => [ 300.0, 400.0, 500.0 ] }.each do |period_start, values|
+            values.each_with_index do |duration, i|
+              RailsPulse::JobRun.create!(job: job, run_id: "windowed-#{period_start.to_i}-#{i}", status: "success",
+                duration: duration, attempts: 1, adapter: "active_job", occurred_at: period_start + i.minutes)
+            end
+            RailsPulse::SummaryService.new("hour", period_start).perform
+          end
+
+          get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+            params: { since: hour.iso8601, until: (hour + 2.hours).iso8601, job: "WindowedJob" }
+          stats = JSON.parse(response.body)["data"].first["stats"]
+
+          assert_equal 5, stats["runs_count"]
+          assert_in_delta 480.0, stats["p95_duration"], 480.0 * 0.05
+          assert_equal 5, stats["distribution"]["count"]
+          assert_in_delta 300.0, stats["distribution"]["p50_ms"], 300.0 * 0.05
+          refute_includes stats.keys, "percentiles_note"
+        end
+
+        # Summaries written before histograms were stored cannot be merged;
+        # a single such period still reports its own percentiles.
+        test "a period summarized without a histogram keeps its own percentiles beside the reason" do
+          get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+            params: window_over_one_hour
+          report = JSON.parse(response.body)["data"].find { |j| j["name"] == "GenerateReportJob" }
+
+          assert_in_delta(800.0, report["stats"]["p95_duration"])
+          assert_includes report["stats"]["distribution"]["note"], "duration histograms"
+        end
+
         test "a window with no summaries returns no rows rather than lifetime totals" do
           get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
             params: { since: "2099-01-01T00:00:00Z", until: "2099-01-02T00:00:00Z" }

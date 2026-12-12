@@ -47,6 +47,17 @@ module RailsPulse
         new(counts)
       end
 
+      def of(durations)
+        durations.each_with_object(new) { |duration, histogram| histogram.record(duration) }
+      end
+
+      # The dump of the histogram of `durations` plus `counts`, or nil when
+      # both are empty, so an idle period stores nothing.
+      def dump_of(durations, counts = {})
+        histogram = of(durations).merge!(counts)
+        histogram.empty? ? nil : histogram.dump
+      end
+
       # Percentile (0.0..1.0) of the multiset formed by `counts` (bucket
       # index => occurrences) and `exact_sorted` (pre-sorted exact durations,
       # each counting once). Nil when both are empty.

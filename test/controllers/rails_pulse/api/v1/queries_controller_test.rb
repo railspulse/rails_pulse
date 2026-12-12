@@ -117,6 +117,30 @@ module RailsPulse
           assert_nil body["data"].last["stats"]["max_repetition_count"]
         end
 
+        test "time range adds the window's distribution to query stats" do
+          seed_operations
+          RailsPulse::Summary.delete_all
+          hour = 2.hours.ago.beginning_of_hour
+          RailsPulse::SummaryService.new("hour", hour).perform
+          RailsPulse::SummaryService.new("hour", hour + 1.hour).perform
+          get rails_pulse.api_v1_queries_path,
+              headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+              params: { since: hour.iso8601 }
+          orders = JSON.parse(response.body)["data"].find { |q| q["id"] == @orders.id }["stats"]["distribution"]
+
+          assert_equal 2, orders["count"]
+          assert_in_delta 150.0, orders["avg_ms"]
+          assert_in_delta 200.0, orders["max_ms"]
+        end
+
+        # Summaries are kept per query, not per query and route.
+        test "a route filter withholds the distribution and says why" do
+          seed_operations
+          body = route_filtered(rails_pulse_requests(:users_request_1).route_id)
+
+          assert body["data"].all? { |q| q["stats"]["distribution"]["note"].include?("per query") }
+        end
+
         test "sort without since defaults to the last 24 hours" do
           seed_operations
 

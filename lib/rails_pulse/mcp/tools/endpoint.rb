@@ -7,8 +7,9 @@ module RailsPulse
         extend Helpers
 
         tool_name "rails_pulse_endpoint"
-        description "Detailed performance profile for a single endpoint, computed from its most recent requests " \
-                    "in the period: latency distribution, error rate and status codes. " \
+        description "Detailed performance profile for a single endpoint: latency distribution, error rate and " \
+                    "status codes. When the name matches one route, latency and errors cover every request in the " \
+                    "period; status codes and recent errors come from its most recent requests. " \
                     "Use this to deep-dive into a specific route's performance."
 
         annotations(
@@ -28,7 +29,8 @@ module RailsPulse
             **Helpers.window_properties("last_7_days"),
             limit: {
               type: "integer",
-              description: "Most recent requests of this endpoint to analyze (1-500). More data = more accurate percentiles.",
+              description: "Most recent requests of this endpoint to read for status codes and recent errors (1-500). " \
+                           "Latency covers the whole period when one route matches, whatever the limit.",
               default: 200
             }
           },
@@ -53,12 +55,26 @@ module RailsPulse
                 error: "No requests found matching '#{endpoint}'. Use rails_pulse_routes to see available endpoints."
               }
             else
-              build_profile(endpoint, window, matching, result.dig("meta", "total"))
+              stats = window_stats(client, window, matching)
+              build_profile(endpoint, window, matching, result.dig("meta", "total"), stats)
             end
           end
         end
 
-        private_class_method def self.build_profile(endpoint, window, requests, total)
+        # The route's own figures for the whole window, from the routes
+        # endpoint, when the requests matched exactly one route. Its path is
+        # an exact filter there; the id picks the route out from any that
+        # share the path under another controller action.
+        private_class_method def self.window_stats(client, window, requests)
+          route_ids = requests.map { |r| r["route_id"] }.uniq
+          path = requests.first["path"]
+          return unless route_ids.size == 1 && route_ids.first && path
+
+          routes = client.get("/routes", window_params(window).merge(path: path, limit: 50))["data"] || []
+          routes.find { |route| route["id"] == route_ids.first }&.dig("stats")
+        end
+
+        private_class_method def self.build_profile(endpoint, window, requests, total, stats = nil)
           durations = requests.map { |r| r["duration"].to_f }.sort
           errors = requests.select { |r| r["is_error"] }
           statuses = requests.map { |r| r["status"] }.tally.sort_by { |_, c| -c }
@@ -107,7 +123,9 @@ module RailsPulse
           # recent requests rather than the whole window. Said beside the
           # numbers so they are not read as the window's own statistics: a
           # window whose older half was slow reports a much lower p95 here.
-          if profile[:sampled_requests] < profile[:request_count]
+          if stats
+            apply_window_stats(profile, stats)
+          elsif profile[:sampled_requests] < profile[:request_count]
             profile[:latency][:computed_over] =
               "the #{profile[:sampled_requests]} most recent requests, not all #{profile[:request_count]} in the window"
           end
@@ -128,9 +146,42 @@ module RailsPulse
           profile
         end
 
+        # Replaces the sampled page's latency with the route's distribution over
+        # the whole window, which summaries keep however long ago it was. When
+        # the API withheld it, the sampled figures stay, labelled as such,
+        # beside the API's reason.
+        private_class_method def self.apply_window_stats(profile, stats)
+          distribution = stats["distribution"] || {}
+
+          if distribution["p95_ms"]
+            profile[:latency] = {
+              avg_ms: distribution["avg_ms"].to_f,
+              min_ms: distribution["min_ms"].to_f,
+              max_ms: distribution["max_ms"].to_f,
+              p50_ms: distribution["p50_ms"].to_f,
+              p95_ms: distribution["p95_ms"].to_f,
+              p99_ms: distribution["p99_ms"].to_f,
+              count: distribution["count"],
+              basis: distribution["basis"],
+              computed_over: "#{distribution['count']} requests from #{distribution['since'] || 'the first recorded'} " \
+                             "to #{distribution['until']}"
+            }
+          else
+            if profile[:sampled_requests] < profile[:request_count]
+              profile[:latency][:computed_over] =
+                "the #{profile[:sampled_requests]} most recent requests, not all #{profile[:request_count]} in the window"
+            end
+            profile[:latency][:percentiles_note] = distribution["note"] if distribution["note"]
+          end
+        end
+
         private_class_method def self.build_summary(profile)
           parts = []
-          parts << "#{profile[:request_count]} requests (#{profile[:sampled_requests]} most recent analyzed)"
+          parts << if profile[:latency][:basis]
+            "#{profile[:latency][:count]} requests"
+          else
+            "#{profile[:request_count]} requests (#{profile[:sampled_requests]} most recent analyzed)"
+          end
           parts << "avg #{profile[:latency][:avg_ms]}ms (p95: #{profile[:latency][:p95_ms]}ms)"
           parts << "#{profile[:errors][:rate]}% error rate" if profile[:errors][:count] > 0
           parts.join(", ") + "."
@@ -142,9 +193,15 @@ module RailsPulse
             steps << "'#{profile[:endpoint]}' covers several routes, so these figures mix them. Call rails_pulse_endpoint " \
                      "again with one controller_action from matched_routes, or pass a route_id from it to rails_pulse_queries."
           end
-          if profile[:latency][:computed_over]
+          if profile[:latency][:percentiles_note]
+            steps << "Percentiles cover only the sampled requests: #{profile[:latency][:percentiles_note]}"
+          elsif profile[:latency][:computed_over] && !profile[:latency][:basis]
             steps << "Percentiles cover only the sampled requests. Narrow the window with since/until until " \
                      "sampled_requests equals request_count for statistics over the whole window."
+          end
+          if profile[:latency][:basis] == "approximate"
+            steps << "Percentiles are merged from the summaries' duration histograms: each is within about 5% " \
+                     "of the true value, and the window is widened to the summary periods it touches (see computed_over)."
           end
           if profile[:latency][:p95_ms] > 1000
             steps << "P95 latency is over 1s — investigate slow database queries or N+1s in the controller."

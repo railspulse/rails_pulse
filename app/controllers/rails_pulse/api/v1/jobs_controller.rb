@@ -60,8 +60,10 @@ module RailsPulse
           rows.sort_by! { |job, _| [ job.name.to_s, job.id ] }
 
           page = rows.drop(offset).first(limit)
+          window_end = [ summary_to, until_end ].max
+          apply_window_distribution(page, from, window_end)
 
-          window = { since: from.utc.iso8601, until: [ summary_to, until_end ].max.utc.iso8601, period_type: period_type }
+          window = { since: from.utc.iso8601, until: window_end.utc.iso8601, period_type: period_type }
           window[:summarized_through] = summarized_through&.utc&.iso8601
           window[:live_from] = live_from.utc.iso8601 if live_from < until_end
 
@@ -130,8 +132,10 @@ module RailsPulse
 
           # A percentile is a property of a distribution, and the distribution
           # behind each period is not kept, so percentiles from several periods
-          # cannot be combined. They are reported only when one summarized
-          # period holds every run in the window.
+          # cannot be combined. Read this way they are reported only when one
+          # summarized period holds every run in the window;
+          # apply_window_distribution replaces them with figures merged from
+          # the periods' histograms.
           periods = summarized&.periods.to_i
           if periods == 1 && live.nil?
             stats[:p95_duration] = summarized.p95_duration&.to_f&.round(2)
@@ -141,6 +145,28 @@ module RailsPulse
           end
 
           stats
+        end
+
+        # The window's percentiles, merged from the summaries' histograms and
+        # the runs not summarized yet, over the same widened window as the
+        # counts. They replace the single-period figures stats_for found;
+        # where they are withheld (summaries written before histograms were
+        # stored), those figures, or the note saying why there are none,
+        # stand.
+        def apply_window_distribution(page, from, to)
+          return if page.empty?
+
+          results = RailsPulse::WindowDistribution.jobs(from...to).call(page.map { |job, _| job.id })
+
+          page.each do |job, stats|
+            result = results[job.id]
+            stats[:distribution] = distribution_json(result)
+            next if result.omitted?
+
+            stats.delete(:percentiles_note)
+            stats[:p95_duration] = result.p95&.round(2)
+            stats[:p99_duration] = result.p99&.round(2)
+          end
         end
 
         def percentiles_note(periods, live)

@@ -17,6 +17,7 @@ module RailsPulse
         [ "Action",   35, :controller_action ],
         [ "Requests",  8, :request_count ],
         [ "Avg ms",    8, :avg_duration_ms ],
+        [ "p95 ms",    8, :p95_ms ],
         [ "Errors",    6, :error_count ]
       ].freeze
 
@@ -33,8 +34,9 @@ module RailsPulse
         A controller action is accepted as recorded (api/orders#show) or as the Ruby
         class name (Api::OrdersController#show), for both --search and --controller-action.
 
-        Add request stats for a time window (ISO 8601). Only routes with traffic
-        in the window are returned, ordered by request count:
+        Add request stats for a time window (ISO 8601), including the window's
+        p95 (the full distribution with --json). Only routes with traffic in
+        the window are returned, ordered by request count:
           --since 2026-06-01T00:00:00Z
           --until 2026-06-01T23:59:59Z
 
@@ -65,7 +67,9 @@ module RailsPulse
           result = client.get("/routes", params)
 
           rows = result["data"].map do |route|
-            route.merge("http_methods" => Array(route["http_methods"]).join("|")).merge(route["stats"] || {})
+            stats = route["stats"] || {}
+            route.merge("http_methods" => Array(route["http_methods"]).join("|"))
+              .merge(stats, "p95_ms" => stats.dig("distribution", "p95_ms"))
           end
           columns = result["data"].any? { |r| r["stats"] } ? STATS_COLUMNS : COLUMNS
           Formatter.render(result.merge("data" => rows), json: options[:json], columns: columns)

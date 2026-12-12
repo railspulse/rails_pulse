@@ -130,7 +130,27 @@ module RailsPulse
         attrs[:max_duration] = maxes.max if maxes.any?
       end
 
+      attrs.merge!(merged_histogram_attributes(target_summary, source_summary)) if target_summary.has_attribute?(:histogram)
+
       target_summary.update_columns(attrs.merge(updated_at: Time.current))
+    end
+
+    # Two histograms add exactly, so the merged row's percentiles are read
+    # from the sum rather than averaged. A side with traffic but no histogram
+    # (summarized before summaries stored one) leaves the merged row with
+    # none, and its averaged percentiles stand.
+    def merged_histogram_attributes(target_summary, source_summary)
+      sides = [ target_summary, source_summary ].select { |summary| summary.count.to_i.positive? }
+      return { "histogram" => nil } if sides.any? { |summary| summary.histogram.nil? }
+
+      histogram = sides.each_with_object(DurationHistogram.new) do |summary, merged|
+        merged.merge!(DurationHistogram.load(summary.histogram).counts)
+      end
+      return { "histogram" => nil } if histogram.empty?
+
+      SummaryService::PERCENTILES
+        .to_h { |column, quantile| [ column.to_s, DurationHistogram.percentile(counts: histogram.counts, exact_sorted: [], percentile: quantile) ] }
+        .merge("histogram" => histogram.dump)
     end
   end
 end

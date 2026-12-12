@@ -46,6 +46,7 @@ module RailsPulse
                 p95_duration: SeedHelpers.percentile(durations, 0.95),
                 p99_duration: SeedHelpers.percentile(durations, 0.99),
                 stddev_duration: SeedHelpers.stddev(durations, average_duration),
+                histogram: ::RailsPulse::DurationHistogram.dump_of(durations),
                 error_count: grouped_runs.count { |run| run.failure_like_status? },
                 success_count: grouped_runs.count { |run| run.status == "success" }
               )
@@ -101,6 +102,7 @@ module RailsPulse
               p95_duration: SeedHelpers.percentile(durations, 0.95),
               p99_duration: SeedHelpers.percentile(durations, 0.99),
               stddev_duration: SeedHelpers.stddev(durations, average_duration),
+              histogram: ::RailsPulse::DurationHistogram.dump_of(durations),
               error_count: error_estimate,
               success_count: success_estimate
             )

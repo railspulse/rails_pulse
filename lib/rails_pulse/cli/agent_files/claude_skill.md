@@ -199,9 +199,9 @@ rails_pulse_cloud_compare(application: "shop", revision: "f1x3d00", kind: "route
 - **Check the error rate.** A fast endpoint with a high error rate may be failing early rather than performing well.
 - **Read percentiles, not just averages.** A low average with a high p95 or p99 means intermittent trouble.
 - **Weigh request volume.** A slow endpoint nobody calls may not be worth the work.
-- **Job figures cover the window.** `rails_pulse_jobs` reads them from summaries plus the runs not yet summarized. p95 and p99 are given only when one summary period holds the whole window; otherwise they are null and `note` says why, so compare averages and failure rates instead.
+- **Job figures cover the window.** `rails_pulse_jobs` reads them from summaries plus the runs not yet summarized, percentiles included. Where a window reaches summaries written before Rails Pulse stored duration histograms, p95 and p99 are null unless one summary period holds the whole window, and `note` says why; compare averages and failure rates instead.
 - **Threshold suggestions are a starting point.** `rails_pulse_insights` suggests a `config_snippet` from one period's data. Check the period was typical (not a deploy day or an incident) before proposing the change, and say which period it came from.
-- **Check what the percentiles covered.** `rails_pulse_endpoint` computes them over the most recent requests it sampled, not the whole window. When `sampled_requests` is below `request_count` it says so in `latency.computed_over`; narrow the window until the two match before comparing percentiles across windows.
+- **Check what the percentiles covered.** When the endpoint matches one route, `rails_pulse_endpoint` reports latency over the whole window from the summaries, and `latency.computed_over` gives the request count and the bounds read (widened to whole hours). `latency.basis` is `approximate` when histograms were merged: each percentile is within about 5%, so treat smaller differences between windows as noise. When it matches several routes, or `latency.percentiles_note` says the window reaches summaries without histograms, the percentiles cover only the most recent requests it sampled; start the window where the note says before comparing percentiles across windows.
 
 ## Authentication
 

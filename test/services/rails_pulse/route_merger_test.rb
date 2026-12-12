@@ -59,6 +59,39 @@ module RailsPulse
       assert_in_delta 700.0, target_summary.p90_duration, 0.01
     end
 
+    test "combines overlapping histograms and reads the merged percentiles from them" do
+      target = create_route("GET", "/posts/1", controller_action: "home#index")
+      source = create_route("POST", "/posts/1")
+      period_start = 1.hour.ago.beginning_of_hour
+      fast = Array.new(10, 100.0)
+      slow = Array.new(10, 900.0)
+
+      target_summary = create_summary(target, count: 10, period_start: period_start, p95_duration: 100.0,
+                                      histogram: RailsPulse::DurationHistogram.dump_of(fast))
+      create_summary(source, count: 10, period_start: period_start, p95_duration: 900.0,
+                     histogram: RailsPulse::DurationHistogram.dump_of(slow))
+
+      RailsPulse::RouteMerger.call(target: target, source: source)
+      target_summary.reload
+
+      assert_equal 20, RailsPulse::DurationHistogram.load(target_summary.histogram).total
+      assert_in_delta 900.0, target_summary.p95_duration, 900.0 * 0.05
+    end
+
+    test "drops the histogram when one side was summarized without one" do
+      target = create_route("GET", "/posts/1", controller_action: "home#index")
+      source = create_route("POST", "/posts/1")
+      period_start = 1.hour.ago.beginning_of_hour
+
+      target_summary = create_summary(target, count: 10, period_start: period_start,
+                                      histogram: RailsPulse::DurationHistogram.dump_of([ 100.0 ]))
+      create_summary(source, count: 10, period_start: period_start)
+
+      RailsPulse::RouteMerger.call(target: target, source: source)
+
+      assert_nil target_summary.reload.histogram
+    end
+
     test "reassigns source rollups to the target under a retired writer id" do
       target = create_route("GET", "/posts/1", controller_action: "home#index")
       source = create_route("POST", "/posts/1")
@@ -160,7 +193,8 @@ module RailsPulse
       )
     end
 
-    def create_summary(route, count:, period_start: 1.hour.ago.beginning_of_hour, avg_duration: 100.0, p90_duration: nil)
+    def create_summary(route, count:, period_start: 1.hour.ago.beginning_of_hour, avg_duration: 100.0, p90_duration: nil,
+                       p95_duration: nil, histogram: nil)
       RailsPulse::Summary.create!(
         summarizable: route,
         period_type: "hour",
@@ -168,7 +202,9 @@ module RailsPulse
         period_end: period_start.end_of_hour,
         count: count,
         avg_duration: avg_duration,
-        p90_duration: p90_duration
+        p90_duration: p90_duration,
+        p95_duration: p95_duration,
+        histogram: histogram
       )
     end
   end
