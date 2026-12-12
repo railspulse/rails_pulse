@@ -24,6 +24,11 @@ module RailsPulse
         capture_io { cmd.perform(integration) }
       end
 
+      # Installing agent files reads no credentials.
+      test "install takes no --profile option" do
+        refute_includes Install.class_options.keys, :profile
+      end
+
       # --- --list flag ---
 
       test "--list outputs all available integrations" do

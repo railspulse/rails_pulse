@@ -74,6 +74,22 @@ module RailsPulse
         assert_equal client, server.instance_variable_get(:@server_context)[:client]
       end
 
+      test "build_server loads the named profile and tells the tools which one" do
+        ENV.delete("RAILS_PULSE_URL")
+        ENV.delete("RAILS_PULSE_TOKEN")
+        File.write(CLI::Config.path("staging"), { "url" => "https://staging.example.com", "token" => "t" }.to_yaml)
+
+        server = Server.build_server(profile: "staging")
+
+        assert_equal "staging", server.instance_variable_get(:@server_context)[:config].profile
+      end
+
+      test "build_server raises ConfigError for a profile that does not exist" do
+        err = assert_raises(CLI::Config::ConfigError) { Server.build_server(profile: "nope") }
+
+        assert_includes err.message, %(No profile named "nope")
+      end
+
       test "tools list matches Server.tools" do
         expected = Server.tools.map(&:tool_name).sort
         server = Server.build_server

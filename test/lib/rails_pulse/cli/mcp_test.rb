@@ -45,6 +45,16 @@ module RailsPulse
         ENV.delete("RAILS_PULSE_URL")
       end
 
+      test "mcp start with an unknown profile exits 1 and names it on stderr" do
+        cmd = Mcp.new([], { "profile" => "nope" })
+        error = nil
+
+        _out, err = capture_io { error = assert_raises(SystemExit) { cmd.start } }
+
+        assert_equal 1, error.status
+        assert_includes err, %(No profile named "nope")
+      end
+
       # --- Startup failure: error message to stderr ---
 
       test "mcp start writes error to stderr not stdout" do

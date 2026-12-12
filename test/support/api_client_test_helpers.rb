@@ -8,7 +8,7 @@ require "tmpdir"
 module ApiClientTestHelpers
   extend ActiveSupport::Concern
 
-  ENV_KEYS = %w[RAILS_PULSE_URL RAILS_PULSE_TOKEN RAILS_PULSE_MOUNT_PATH RAILS_PULSE_CONFIG].freeze
+  ENV_KEYS = %w[RAILS_PULSE_URL RAILS_PULSE_TOKEN RAILS_PULSE_MOUNT_PATH RAILS_PULSE_CONFIG RAILS_PULSE_PROFILE].freeze
 
   NET_HTTP_START_GUARD = lambda do |*_args, **_opts, &_block|
     raise "Net::HTTP.start called in tests without a stub. Use stub_http_response."

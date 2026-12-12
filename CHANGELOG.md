@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `config.api_free_text = :redact` keeps exception and job error messages, and exception request URLs and parameters, out of the JSON API, the CLI and the MCP server, so an agent token can be limited to counts, timings and locations whatever was stored (#319).
 - A "TUI" button under the theme toggle switches the dashboard to a terminal-style look (monospace type, square corners, brand-yellow accents) in light or dark; the choice is remembered per browser.
 - The `rails_pulse_queries` MCP tool now returns a query's full SQL when called with its `hashed_sql`. Lists still show each statement on one line, cut to 300 characters, and mark the ones cut with `sql_truncated` (#481).
+- The `rails-pulse` CLI and MCP server can hold credentials for more than one environment: `rails-pulse configure --profile staging` saves a named profile, and `--profile staging` or `RAILS_PULSE_PROFILE` selects it. A profile named after an environment warns when the app it reaches is not the environment it was saved against. Existing `~/.rails-pulse` files are untouched (#320).
 
 ### Changed
 

@@ -19,6 +19,11 @@ module RailsPulse
         `rails-pulse configure` or via RAILS_PULSE_URL / RAILS_PULSE_TOKEN
         environment variables.
 
+        For more than one environment, register one server per environment, each
+        started with its own profile, so the server's name says which app a tool
+        call reaches:
+          rails-pulse mcp --profile staging
+
         Available tools:
           rails_pulse_routes                — Discover endpoints with traffic and latency
           rails_pulse_slow_requests         — Slowest endpoints for a period
@@ -33,7 +38,7 @@ module RailsPulse
       DESC
       def start
         require_relative "../mcp/server"
-        RailsPulse::Mcp::Server.start!
+        RailsPulse::Mcp::Server.start!(profile: options[:profile])
       rescue RailsPulse::CLI::Config::ConfigError => e
         # Write errors to stderr — stdout is reserved for MCP JSON-RPC
         $stderr.puts "Rails Pulse MCP error: #{e.message}"

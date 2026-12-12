@@ -518,6 +518,102 @@ module RailsPulse
 
         assert_equal %w[limit offset], captured_params.keys
       end
+
+      # --- named profiles ---
+
+      # A profile on disk plus an app that answers every list endpoint and
+      # says which environment it is.
+      def stub_profile(name, environment:, code: 200, saved_against: nil)
+        ENV.delete("RAILS_PULSE_URL")
+        ENV.delete("RAILS_PULSE_TOKEN")
+        data = { "url" => "https://#{name}.example.com", "token" => "#{name}-token", "environment" => saved_against }.compact
+        File.write(Config.path(name), data.to_yaml)
+        @profile_paths = []
+        bodies = { "/capabilities" => { "environment" => environment }, "/routes" => LIST_RESPONSE }
+        stub_http_response_by_path(bodies, code: code) { |path| @profile_paths << path }
+      end
+
+      test "--profile reads the named profile's credentials" do
+        stub_profile("eu", environment: "production")
+        hosts = []
+        original = Net::HTTP.method(:start)
+        silence_warnings do
+          Net::HTTP.define_singleton_method(:start) do |host, port, **opts, &block|
+            hosts << host
+            original.call(host, port, **opts, &block)
+          end
+        end
+
+        run_cmd(Routes, profile: "eu")
+
+        assert_equal [ "eu.example.com" ], hosts
+      end
+
+      test "a profile not named after an environment makes no extra request" do
+        stub_profile("eu", environment: "staging")
+        _out, err = run_cmd(Routes, profile: "eu")
+
+        assert_empty err
+        assert_equal 1, @profile_paths.size
+      end
+
+      test "a profile named after another environment warns on stderr and keeps stdout clean" do
+        stub_profile("production", environment: "staging")
+        out, err = run_cmd(Routes, profile: "production", json: true)
+
+        assert_equal %(Warning: profile "production" reached an app reporting environment "staging".\n), err
+        assert_equal LIST_RESPONSE, JSON.parse(out)
+      end
+
+      test "a profile that reaches the environment it names does not warn" do
+        stub_profile("staging", environment: "staging")
+        _out, err = run_cmd(Routes, profile: "staging")
+
+        assert_empty err
+      end
+
+      # A staging app running with RAILS_ENV=production.
+      test "a profile saved against the environment the app reports does not warn" do
+        stub_profile("staging", environment: "production", saved_against: "production")
+        _out, err = run_cmd(Routes, profile: "staging")
+
+        assert_empty err
+      end
+
+      test "a profile warns when the app reports neither its name nor what it was saved against" do
+        stub_profile("staging", environment: "development", saved_against: "production")
+        _out, err = run_cmd(Routes, profile: "staging")
+
+        assert_includes err, %(reporting environment "development" (it reported "production" when the profile was saved))
+      end
+
+      test "RAILS_PULSE_PROFILE warns the same way as --profile" do
+        stub_profile("production", environment: "staging")
+        ENV["RAILS_PULSE_PROFILE"] = "production"
+        _out, err = run_cmd(Routes)
+
+        assert_includes err, %(profile "production" reached an app reporting environment "staging")
+      end
+
+      test "a failed command reports its own error once and does not check the environment" do
+        stub_profile("production", environment: "staging", code: 500)
+        cmd = Routes.new([], { "limit" => 25, "offset" => 0, "json" => false, "profile" => "production" })
+        out, err = capture_io { assert_raises(SystemExit) { cmd.list } }
+
+        assert_includes out, "API error"
+        assert_empty err
+        assert_equal 1, @profile_paths.size
+      end
+
+      test "an unknown profile exits 1 naming the command that creates it" do
+        ENV.delete("RAILS_PULSE_URL")
+        ENV.delete("RAILS_PULSE_TOKEN")
+        cmd = Routes.new([], { "limit" => 25, "offset" => 0, "json" => false, "profile" => "stagng" })
+        out, _err = capture_io { assert_raises(SystemExit) { cmd.list } }
+
+        assert_includes out, %(Error: No profile named "stagng")
+        assert_includes out, "rails-pulse configure --profile stagng"
+      end
     end
   end
 end

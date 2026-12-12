@@ -168,6 +168,203 @@ module RailsPulse
         assert_equal "/monitoring", data["mount_path"]
       end
 
+      # --- named profiles ---
+
+      def write_profile(name, url: "https://#{name}.example.com", token: "#{name}-token", **extra)
+        File.write(Config.path(name), { "url" => url, "token" => token }.merge(extra.transform_keys(&:to_s)).to_yaml)
+      end
+
+      test "a profile is a file beside the default one" do
+        assert_equal "#{@config_path}.staging", Config.path("staging")
+      end
+
+      test "load reads the named profile and records which one answered" do
+        write_profile("staging", mount_path: "/monitoring")
+        config = Config.load(profile: "staging")
+
+        assert_equal "https://staging.example.com", config.url
+        assert_equal "staging-token", config.token
+        assert_equal "/monitoring", config.mount_path
+        assert_equal "staging", config.profile
+      end
+
+      test "load without a profile leaves profile nil" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "t" }.to_yaml)
+
+        assert_nil Config.load.profile
+      end
+
+      test "a profile named on the command line ignores credentials in the environment" do
+        write_profile("staging")
+        ENV["RAILS_PULSE_URL"]        = "https://env-url.com"
+        ENV["RAILS_PULSE_TOKEN"]      = "env-token"
+        ENV["RAILS_PULSE_MOUNT_PATH"] = "/env-mount"
+        config = Config.load(profile: "staging")
+
+        assert_equal "https://staging.example.com", config.url
+        assert_equal "staging-token", config.token
+        assert_equal "/rails_pulse", config.mount_path
+      end
+
+      test "a profile named on the command line wins over RAILS_PULSE_PROFILE" do
+        write_profile("staging")
+        write_profile("production")
+        ENV["RAILS_PULSE_PROFILE"] = "production"
+
+        assert_equal "staging", Config.load(profile: "staging").profile
+      end
+
+      test "RAILS_PULSE_PROFILE selects a profile when none is named" do
+        write_profile("staging")
+        ENV["RAILS_PULSE_PROFILE"] = "staging"
+        config = Config.load
+
+        assert_equal "https://staging.example.com", config.url
+        assert_equal "staging", config.profile
+      end
+
+      test "complete credentials in the environment win over RAILS_PULSE_PROFILE" do
+        ENV["RAILS_PULSE_PROFILE"] = "missing"
+        ENV["RAILS_PULSE_URL"]     = "https://env-url.com"
+        ENV["RAILS_PULSE_TOKEN"]   = "env-token"
+        config = Config.load
+
+        assert_equal "https://env-url.com", config.url
+        assert_nil config.profile
+      end
+
+      test "RAILS_PULSE_PROFILE fills in what the environment leaves unset" do
+        write_profile("staging")
+        ENV["RAILS_PULSE_PROFILE"] = "staging"
+        ENV["RAILS_PULSE_URL"]     = "https://env-url.com"
+        config = Config.load
+
+        assert_equal "https://env-url.com", config.url
+        assert_equal "staging-token", config.token
+      end
+
+      test "an empty RAILS_PULSE_PROFILE means no profile" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "t" }.to_yaml)
+        ENV["RAILS_PULSE_PROFILE"] = ""
+
+        assert_equal "https://myapp.com", Config.load.url
+      end
+
+      test "a profile with no file is an error naming the file and the fix" do
+        err = assert_raises(Config::ConfigError) { Config.load(profile: "stagng") }
+
+        assert_includes err.message, %(No profile named "stagng")
+        assert_includes err.message, "#{@config_path}.stagng"
+        assert_includes err.message, "rails-pulse configure --profile stagng"
+      end
+
+      test "a profile name cannot leave the config directory" do
+        [ "../evil", "a/b", ".hidden", "with space", "-flag" ].each do |name|
+          err = assert_raises(Config::ConfigError, name) { Config.load(profile: name) }
+
+          assert_includes err.message, "not a valid profile name"
+        end
+      end
+
+      test "write! saves a named profile without touching the default file" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "default-token" }.to_yaml)
+        before = File.read(@config_path)
+
+        Config.write!(url: "https://staging.example.com", token: "secret", profile: "staging")
+
+        assert_equal before, File.read(@config_path)
+        assert_equal "secret", YAML.safe_load_file(Config.path("staging"))["token"]
+        assert_equal 0o600, File.stat(Config.path("staging")).mode & 0o777
+      end
+
+      test "profiles lists the default file first, then named profiles in order" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "t" }.to_yaml)
+        write_profile("staging")
+        write_profile("eu")
+
+        assert_equal [ nil, "eu", "staging" ], Config.profiles.map { |profile| profile[:name] }
+        assert_equal [ "https://myapp.com", "https://eu.example.com", "https://staging.example.com" ],
+                     Config.profiles.map { |profile| profile[:url] }
+        assert_equal Config.path("eu"), Config.profiles[1][:path]
+      end
+
+      test "profiles is empty when nothing is saved" do
+        assert_empty Config.profiles
+      end
+
+      test "profiles is empty when the config directory does not exist" do
+        ENV["RAILS_PULSE_CONFIG"] = File.join(@config_path, "missing", ".rails-pulse")
+
+        assert_empty Config.profiles
+      end
+
+      test "profiles lists an unreadable profile with no url and skips other files" do
+        File.write(Config.path("broken"), "url: [unclosed")
+        File.write("#{@config_path}.not a profile", "")
+        File.write("#{@config_path}-other", "")
+
+        assert_equal [ { name: "broken", path: Config.path("broken"), url: nil } ], Config.profiles
+      end
+
+      # --- environment mismatch ---
+
+      test "environment_mismatch names both sides when an environment profile reaches another environment" do
+        message = Config.environment_mismatch("production", "staging")
+
+        assert_equal %(profile "production" reached an app reporting environment "staging"), message
+      end
+
+      test "environment_mismatch is nil when the profile and the environment agree" do
+        assert_nil Config.environment_mismatch("production", "production")
+        assert_nil Config.environment_mismatch("Production", "production")
+      end
+
+      test "environment_mismatch is nil for a profile not named after an environment" do
+        assert_nil Config.environment_mismatch("eu", "production")
+        assert_nil Config.environment_mismatch("client-a", "staging")
+      end
+
+      test "environment_mismatch accepts the environment acknowledged when the profile was saved" do
+        assert_nil Config.environment_mismatch("staging", "production", acknowledged: "production")
+        assert_nil Config.environment_mismatch("staging", "staging", acknowledged: "production")
+      end
+
+      test "environment_mismatch names the acknowledged environment when the app reports a third" do
+        message = Config.environment_mismatch("staging", "development", acknowledged: "production")
+
+        assert_equal %(profile "staging" reached an app reporting environment "development" ) +
+                     %((it reported "production" when the profile was saved)), message
+      end
+
+      test "a loaded profile carries its saved environment into the check" do
+        write_profile("staging", environment: "production")
+        config = Config.load(profile: "staging")
+
+        assert_equal "production", config.environment
+        assert_nil config.environment_mismatch("production")
+        assert_includes config.environment_mismatch("test"), %(reporting environment "test")
+      end
+
+      test "write! records the environment for a profile and never for the default file" do
+        Config.write!(url: "https://a.example.com", token: "t", profile: "staging", environment: "production")
+        Config.write!(url: "https://a.example.com", token: "t", environment: "production")
+
+        assert_equal "production", YAML.safe_load_file(Config.path("staging"))["environment"]
+        assert_equal %w[token url], YAML.safe_load_file(@config_path).keys.sort
+      end
+
+      test "the default file's credentials carry no environment" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "t", "environment" => "staging" }.to_yaml)
+
+        assert_nil Config.load.environment
+      end
+
+      test "environment_mismatch is nil without a profile or a reported environment" do
+        assert_nil Config.environment_mismatch(nil, "production")
+        assert_nil Config.environment_mismatch("production", nil)
+        assert_nil Config.environment_mismatch("production", "")
+      end
+
       # --- file permissions ---
 
       test "write! makes the file readable by its owner only" do

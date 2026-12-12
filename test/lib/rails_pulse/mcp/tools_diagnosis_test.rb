@@ -540,6 +540,33 @@ module RailsPulse
         assert_equal "0.5.0", data["installation"]["rails_pulse_version"]
       end
 
+      def profile_config(profile, environment: nil)
+        CLI::Config.new(url: "https://example.com", token: "t", profile: profile, environment: environment)
+      end
+
+      def coverage_for(config)
+        result = Tools::Coverage.call(server_context: { client: coverage_client, config: config })
+        JSON.parse(result.content.first[:text])
+      end
+
+      test "coverage warns when the server's profile names another environment" do
+        data = coverage_for(profile_config("staging"))
+
+        assert_includes data["warning"], %(profile "staging" reached an app reporting environment "production")
+        assert_equal "warning", data.keys.first
+      end
+
+      test "coverage carries no warning when the profile matches or names no environment" do
+        [ "production", "eu", nil ].each do |profile|
+          refute_includes coverage_for(profile_config(profile)).keys, "warning", profile.inspect
+        end
+      end
+
+      # A staging app running with RAILS_ENV=production, saved as such.
+      test "coverage carries no warning for the environment the profile was saved against" do
+        refute_includes coverage_for(profile_config("staging", environment: "production")).keys, "warning"
+      end
+
       test "coverage reports the span of what was recorded" do
         _, data = call(Tools::Coverage, coverage_client)
 

@@ -222,6 +222,8 @@ mount_path: /rails_pulse
 
 Interactive setup: `rails-pulse configure`.
 
+More than one environment: each is a named profile in its own file (`~/.rails-pulse.staging`), saved with `rails-pulse configure --profile staging` and listed with `rails-pulse configure --list`. Pass `--profile staging` to any CLI command, or set `RAILS_PULSE_PROFILE`. An MCP server is started with one profile (`rails-pulse mcp --profile staging`), so with several registered, the server's name says which environment a tool reaches. `rails_pulse_coverage` names the environment that answered and carries a `warning` when a profile named after one environment reached another; when it does, say which environment the results describe before drawing conclusions from them.
+
 ## CLI reference
 
 List commands accept `--limit N` (1 to 500, default 25), `--offset N` and `--json`. Every list command also accepts `--since TIME` and `--until TIME` as ISO 8601; a time with no zone is read as UTC. JSON output is `{ "data": [...], "meta": { "total", "limit", "offset" } }`; page with `--offset`.
