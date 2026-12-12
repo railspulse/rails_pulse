@@ -40,21 +40,21 @@ module RailsPulse
     # with the same token as the CLI; nothing here touches the database or
     # the application directly.
     class Server
-      def self.start!
-        server = build_server
+      def self.start!(profile: nil)
+        server = build_server(profile: profile)
         transport = ::MCP::Server::Transports::StdioTransport.new(server)
         transport.open
       end
 
-      def self.build_server(client: nil)
-        config = CLI::Config.load
+      def self.build_server(client: nil, profile: nil)
+        config = CLI::Config.load(profile: profile)
         client ||= CLI::Client.new(config)
 
         ::MCP::Server.new(
           name: "rails_pulse",
           version: RailsPulse::VERSION,
           tools: tools,
-          server_context: { client: client }
+          server_context: { client: client, config: config }
         )
       end
 

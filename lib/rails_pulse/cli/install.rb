@@ -31,6 +31,9 @@ module RailsPulse
         }
       }.freeze
 
+      # Installing agent files talks to no app.
+      remove_class_option :profile
+
       default_task :perform
 
       desc "perform [INTEGRATION]", "Install an AI agent integration file"

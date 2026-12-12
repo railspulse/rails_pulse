@@ -163,6 +163,121 @@ module RailsPulse
         refute_path_exists @config_path
       end
 
+      # --- named profiles ---
+
+      def make_profile_cmd(options, url_input = "https://staging.example.com", token_input = "staging-token")
+        cmd = Configure.new([], options.transform_keys(&:to_s))
+        inputs = [ url_input, token_input, "" ]
+        cmd.define_singleton_method(:ask) { |_prompt, **_opts| inputs.shift }
+        cmd
+      end
+
+      def stub_app_environment(environment)
+        capabilities = environment ? { "environment" => environment } : {}
+        stub_http_response_by_path({ "/capabilities" => capabilities, "/routes" => JSON.parse(SUCCESS_BODY) })
+      end
+
+      test "--profile saves to the profile's own file and leaves the default file alone" do
+        File.write(@config_path, { "url" => "https://existing.com", "token" => "existing-token" }.to_yaml)
+        before = File.read(@config_path)
+        stub_app_environment("staging")
+
+        out, err = capture_io { make_profile_cmd(profile: "staging").setup }
+
+        assert_equal before, File.read(@config_path)
+        assert_equal "staging-token", YAML.safe_load_file("#{@config_path}.staging")["token"]
+        assert_includes out, "Configuration saved to #{@config_path}.staging"
+        assert_empty err
+      end
+
+      test "--profile offers that profile's saved values as defaults, not the default file's" do
+        File.write(@config_path, { "url" => "https://existing.com", "token" => "existing-token" }.to_yaml)
+        File.write("#{@config_path}.staging", { "url" => "https://staging.example.com", "token" => "old-token" }.to_yaml)
+        stub_app_environment("staging")
+
+        capture_io { make_profile_cmd({ profile: "staging" }, "", "").setup }
+
+        data = YAML.safe_load_file("#{@config_path}.staging")
+
+        assert_equal "https://staging.example.com", data["url"]
+        assert_equal "old-token", data["token"]
+      end
+
+      test "RAILS_PULSE_PROFILE chooses the file configure writes" do
+        ENV["RAILS_PULSE_PROFILE"] = "staging"
+        stub_app_environment("staging")
+
+        capture_io { make_profile_cmd({}).setup }
+
+        assert_path_exists "#{@config_path}.staging"
+        refute_path_exists @config_path
+      end
+
+      test "--profile warns on stderr when the app reports another environment, and still saves" do
+        stub_app_environment("staging")
+
+        _out, err = capture_io { make_profile_cmd(profile: "production").setup }
+
+        assert_includes err, %(Warning: profile "production" reached an app reporting environment "staging".)
+        assert_equal "staging", YAML.safe_load_file("#{@config_path}.production")["environment"]
+      end
+
+      test "--profile records the reported environment when it matches, and for no other kind of profile" do
+        stub_app_environment("staging")
+
+        capture_io { make_profile_cmd(profile: "staging").setup }
+        capture_io { make_profile_cmd(profile: "eu").setup }
+
+        assert_equal "staging", YAML.safe_load_file("#{@config_path}.staging")["environment"]
+        assert_nil YAML.safe_load_file("#{@config_path}.eu")["environment"]
+      end
+
+      test "saving a profile again warns again, whatever was recorded before" do
+        File.write("#{@config_path}.staging",
+                   { "url" => "https://staging.example.com", "token" => "t", "environment" => "production" }.to_yaml)
+        stub_app_environment("production")
+
+        _out, err = capture_io { make_profile_cmd({ profile: "staging" }, "", "").setup }
+
+        assert_includes err, %(profile "staging" reached an app reporting environment "production")
+      end
+
+      test "--profile saves without a warning when the app cannot say which environment it is" do
+        stub_app_environment(nil)
+
+        _out, err = capture_io { make_profile_cmd(profile: "production").setup }
+
+        assert_empty err
+        assert_nil YAML.safe_load_file("#{@config_path}.production")["environment"]
+      end
+
+      test "an invalid profile name exits 1 before prompting" do
+        cmd = make_profile_cmd(profile: "../evil")
+        cmd.define_singleton_method(:ask) { |*| raise "should not prompt" }
+
+        out = setup_expecting_failure(cmd)
+
+        assert_includes out, "not a valid profile name"
+      end
+
+      test "--list shows the default file and each profile with its url, never a token" do
+        File.write(@config_path, { "url" => "https://myapp.com", "token" => "default-secret" }.to_yaml)
+        File.write("#{@config_path}.staging", { "url" => "https://staging.example.com", "token" => "staging-secret" }.to_yaml)
+
+        out, _err = capture_io { Configure.new([], { "list" => true }).setup }
+        lines = out.lines.map(&:split)
+
+        assert_equal [ "(default)", "https://myapp.com", @config_path ], lines[0]
+        assert_equal [ "staging", "https://staging.example.com", "#{@config_path}.staging" ], lines[1]
+        refute_includes out, "secret"
+      end
+
+      test "--list says so when nothing is saved" do
+        out, _err = capture_io { Configure.new([], { "list" => true }).setup }
+
+        assert_includes out, "No credentials saved yet"
+      end
+
       # --- existing config as default ---
 
       test "keeps existing url and token when input is blank" do

@@ -35,6 +35,17 @@ The server needs the `mcp` gem, which Rails Pulse does not depend on: add `gem "
 }
 ```
 
+**More than one environment.** Save each with `rails-pulse configure --profile NAME`, then register one server per environment so the server's name says which app a tool call reached:
+```json
+{
+  "mcpServers": {
+    "rails-pulse-production": { "command": "rails-pulse", "args": ["mcp", "--profile", "production"] },
+    "rails-pulse-staging": { "command": "rails-pulse", "args": ["mcp", "--profile", "staging"] }
+  }
+}
+```
+`rails_pulse_coverage` names the application and environment that answered, and carries a `warning` when a profile named after one environment reached another.
+
 ### Tools
 
 All tools are read-only. Each returns a `summary` and `next_steps`.
@@ -81,6 +92,8 @@ Common flags on every list command: `--limit N` (1 to 500, default 25), `--offse
 ## Authentication
 
 Set `RAILS_PULSE_URL` and `RAILS_PULSE_TOKEN` (the application's `config.api_token`), or run `rails-pulse configure` to write `~/.rails-pulse`. That token is read-only; recording a deployment needs `config.deployment_token`, which these tools do not carry.
+
+For more than one environment, `rails-pulse configure --profile staging` saves a named profile to `~/.rails-pulse.staging`, and any command takes `--profile staging` (or `RAILS_PULSE_PROFILE=staging`). `rails-pulse configure --list` shows the saved profiles. A profile named `production`, `staging`, `development` or `test` warns on stderr when the app it reaches reports an environment other than its name or the one it reported when the profile was saved.
 
 ## Investigation pattern
 

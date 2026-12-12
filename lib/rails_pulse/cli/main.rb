@@ -20,7 +20,7 @@ module RailsPulse
       end
 
       register(Configure, "configure", "configure",
-               "Prompt for URL and API token, test the connection, and write ~/.rails-pulse")
+               "Prompt for URL and API token, test the connection, and write ~/.rails-pulse (--profile NAME for another environment)")
       register(Install,   "install",   "install [INTEGRATION]",
                "Install AI agent integration files (claude, agents). Use --list to see options")
       register(Routes,    "routes",    "routes SUBCOMMAND",
@@ -52,6 +52,8 @@ module RailsPulse
           say ""
           say "Examples:"
           say "  rails-pulse configure                                       # Set up credentials interactively"
+          say "  rails-pulse configure --profile staging                     # Save a second environment under a name"
+          say "  rails-pulse routes list --profile staging                   # Use a named profile for one command"
           say "  rails-pulse routes list                                     # List all tracked routes"
           say "  rails-pulse requests list --status 5xx --limit 10          # Last 10 server errors"
           say "  rails-pulse requests list --since 2026-06-01T00:00:00Z     # Requests since a timestamp"
@@ -68,6 +70,7 @@ module RailsPulse
           say "  rails-pulse mcp                                             # Start MCP server for AI agents"
           say ""
           say "Credentials are read from RAILS_PULSE_URL / RAILS_PULSE_TOKEN env vars or ~/.rails-pulse."
+          say "Named profiles (--profile NAME or RAILS_PULSE_PROFILE) hold one environment each; see 'rails-pulse configure help setup'."
           say "Run 'rails-pulse configure' to set them up, or 'rails-pulse help COMMAND' for detailed flags."
         end
       end

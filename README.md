@@ -120,6 +120,14 @@ rails-pulse routes list --since 2026-06-01T00:00:00Z
 rails-pulse install claude     # Claude Code skill: when and how to use the tools
 ```
 
+More than one environment? Save each under a name and pick one per command. A profile named after an environment warns when the app it reaches is not the environment it was saved against.
+
+```bash
+rails-pulse configure --profile staging      # saved to ~/.rails-pulse.staging
+rails-pulse routes list --profile staging    # or RAILS_PULSE_PROFILE=staging
+rails-pulse mcp --profile staging            # one MCP server per environment
+```
+
 Add `gem "mcp"` to your Gemfile (a development group is enough), register `rails-pulse mcp` as an MCP server, and the agent gets eleven read-only tools: routes, slow requests, errors, exception groups and their backtraces, one endpoint in depth, expensive and N+1 queries, job health, deployments and whether each one made things worse, what needs attention and whether your thresholds fit, and what has actually been recorded. Nothing the agent can call changes production. [Agent tooling](docs/api.md)
 
 **Keep it in its own database.** `rails generate rails_pulse:install --database=separate` puts the tables somewhere your primary never has to vacuum. [Database setup](https://railspulse.com/documentation/database)

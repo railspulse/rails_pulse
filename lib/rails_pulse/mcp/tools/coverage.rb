@@ -23,7 +23,7 @@ module RailsPulse
             data = client.get("/coverage", {})
             capabilities = client.get("/capabilities", {})
 
-            {
+            { warning: profile_warning(server_context[:config], capabilities) }.compact.merge(
               as_of: data["as_of"],
               installation: installation(capabilities),
               telemetry: data["telemetry"],
@@ -32,8 +32,18 @@ module RailsPulse
               collection: data["collection"],
               summary: build_summary(data),
               next_steps: build_next_steps(data)
-            }
+            )
           end
+        end
+
+        # A server started with the profile "production" that reaches a staging
+        # app is the mistake the profile name exists to prevent, and the agent
+        # is the only reader who can act on it.
+        private_class_method def self.profile_warning(config, capabilities)
+          mismatch = config&.environment_mismatch(capabilities["environment"])
+          return unless mismatch
+
+          "This server's #{mismatch}. Say which environment these results describe before drawing conclusions from them."
         end
 
         # Which application and environment answered, so results gathered

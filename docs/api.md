@@ -160,7 +160,23 @@ The `rails-pulse` executable (`lib/rails_pulse/cli/`) is a Thor app that talks t
 over HTTP — it never loads the Rails app or the engine, so nothing under `lib/rails_pulse/cli/`
 may reference Rails, models, or configuration directly. `rails-pulse configure` prompts for a
 URL and token and writes `~/.rails-pulse`; credentials otherwise come from `RAILS_PULSE_URL`
-and `RAILS_PULSE_TOKEN`. Each API resource above has a matching subcommand
+and `RAILS_PULSE_TOKEN`. `RAILS_PULSE_CONFIG` moves that file.
+
+For more than one environment, `rails-pulse configure --profile staging` saves a named profile
+to its own file, `~/.rails-pulse.staging`, leaving the default file as it is, and
+`rails-pulse configure --list` shows what is saved. Every command, `mcp` included, takes
+`--profile NAME`. Credentials come from the first of: `--profile`, which is used alone;
+`RAILS_PULSE_URL` with `RAILS_PULSE_TOKEN`; `RAILS_PULSE_PROFILE`; `~/.rails-pulse`. A profile
+with no file is an error. A profile named `production`, `staging`, `development` or `test`
+is checked against the environment the app reports. `configure` warns when they differ and
+records what the app reported in the profile's file, so a staging app running with
+`RAILS_ENV=production` warns once; after that a command warns on stderr, and still runs, only
+when the app reports something other than the profile's name or the recorded environment.
+`rails_pulse_coverage` carries the same warning for an MCP server. Register one MCP
+server per environment, each with its own `--profile`, so the server's name says which app a
+tool call reached. Decision 0024.
+
+Each API resource above has a matching subcommand
 (`routes`, `requests`, `queries`, `jobs`, `job_runs`, `exceptions`, `deployments`, `coverage`,
 `insights`), and each lookup parameter is a flag of the same name (`--hashed-sql`,
 `--fingerprint`, `--path`, `--controller-action`, `--path-prefix`, `--revision`).
