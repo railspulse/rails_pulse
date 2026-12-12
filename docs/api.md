@@ -106,9 +106,23 @@ header.
   actually read (widened to the period boundaries it touches, in `config.time_zone`), the
   summary granularity, `summarized_through`, and `live_from` when recent runs were counted raw.
   A window that starts before `config.hourly_summary_retention` is read from daily rows for its
-  whole length. Percentiles appear only when one summarized period holds every run in the
-  window — they cannot be combined across periods — and `stats.percentiles_note` says so
-  otherwise.
+  whole length.
+- `routes`, `queries` and `jobs` with a window add `stats.distribution`: the window's
+  `avg_ms`, `min_ms`, `max_ms`, `p50_ms`, `p95_ms` and `p99_ms`, the `count` of durations they
+  describe, the `since` and `until` actually read, and a `basis`. They are merged from the
+  duration histograms every summary row keeps, plus the raw rows not summarized yet, so they
+  reach as far back as summaries do, whatever cleanup has deleted. Summaries cover whole
+  periods, so the window is widened to the hours it touches (days, past
+  `hourly_summary_retention`), and `since`/`until` say so. `basis` is `exact` when every
+  duration came from raw rows and `approximate` when histograms were merged: each percentile is
+  then within about 5%, while the mean, minimum and maximum stay exact. The object is just a
+  `note` instead when a summary in the window was written before summaries stored histograms
+  (it names the first time that has one), when more than 200,000 durations have not been
+  summarized yet (SummaryJob is behind), and for `queries` with a `route` filter, since
+  summaries are kept per query rather than per query and route. `jobs` also fills its flat
+  `p95_duration` and `p99_duration` from it; where it is withheld, those are given only when one
+  summarized period holds every run in the window, and `stats.percentiles_note` says why
+  otherwise. The other `routes` and `queries` stats are still counted from raw rows.
 - `GET insights` reads one summary period, `period` (`hour`, `day`, `week` or `month`, default
   `week`), and `at` (ISO 8601) picks the period containing that time; without it, the last
   complete period. One period rather than a window because a P95 cannot be combined across

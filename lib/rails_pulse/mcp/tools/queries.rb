@@ -111,6 +111,7 @@ module RailsPulse
             sql_truncated: truncated,
             executions: stats["executions"],
             avg_duration_ms: stats["avg_duration_ms"],
+            p95_duration_ms: stats.dig("distribution", "p95_ms"),
             max_duration_ms: stats["max_duration_ms"],
             total_duration_ms: stats["total_duration_ms"],
             n_plus_one: {

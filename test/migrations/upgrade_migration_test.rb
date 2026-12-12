@@ -36,6 +36,7 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     AddHourlyRollupIndexToOperations
     AddP90DurationToRailsPulseSummaries
     AddBaselineColumnsToRoutesQueriesAndJobs
+    AddHistogramToRailsPulseSummaries
   ].freeze
 
   def setup
@@ -74,6 +75,13 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     run_all_migrations
 
     assert @conn.column_exists?(:rails_pulse_summaries, :p90_duration), "p90_duration missing on summaries"
+  end
+
+  test "upgrade from v0.2.7 adds histogram to summaries" do
+    load_baseline(RailsPulse::TestSchemas::V027)
+    run_all_migrations
+
+    assert @conn.column_exists?(:rails_pulse_summaries, :histogram), "histogram missing on summaries"
   end
 
   test "upgrade from v0.2.7 adds the baseline columns to routes, queries and jobs" do

@@ -18,10 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `config.api_free_text = :redact` keeps exception and job error messages, and exception request URLs and parameters, out of the JSON API, the CLI and the MCP server, so an agent token can be limited to counts, timings and locations whatever was stored (#319).
 - A "TUI" button under the theme toggle switches the dashboard to a terminal-style look (monospace type, square corners, brand-yellow accents) in light or dark; the choice is remembered per browser.
 - The `rails_pulse_queries` MCP tool now returns a query's full SQL when called with its `hashed_sql`. Lists still show each statement on one line, cut to 300 characters, and mark the ones cut with `sql_truncated` (#481).
+- The API's windowed `routes`, `queries` and `jobs` stats now include the window's duration distribution (mean, minimum, maximum, p50, p95 and p99) however far back the window reaches, and `rails_pulse_endpoint` uses it instead of percentiles over its newest requests (#321). Upgrading adds a column, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until it exists.
 - The `rails-pulse` CLI and MCP server can hold credentials for more than one environment: `rails-pulse configure --profile staging` saves a named profile, and `--profile staging` or `RAILS_PULSE_PROFILE` selects it. A profile named after an environment warns when the app it reaches is not the environment it was saved against. Existing `~/.rails-pulse` files are untouched (#320).
 
 ### Changed
 
+- Daily, weekly and monthly P50 to P99 on the dashboard now describe the whole period's distribution, to within about 5%, instead of averaging each hour's percentile. Periods summarized before upgrading keep their averaged values.
 - The Requests list now follows the time range selected in the header, like every other list, instead of always showing the most recent requests.
 - Navigation moves from the top bar into a left sidebar that can be collapsed to icons; the collapsed state is remembered per browser and restored without a flash on load.
 - The dashboard now opens with a status panel that says whether anything needs attention and which areas are affected, with the Needs Attention list directly beneath it and Deployments and Storage in a side column.

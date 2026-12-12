@@ -20,7 +20,7 @@ class RailsPulse::SchemaCheckTest < ActiveSupport::TestCase
     assert_equal RailsPulse::Generators::BaseMethods::RAILS_PULSE_TABLES.sort, expected.keys.sort
     assert_equal %w[controller_action http_methods baseline_computed_at], expected["rails_pulse_routes"]
     assert_equal %w[method response_size_bytes], expected["rails_pulse_requests"]
-    assert_equal %w[p90_duration], expected["rails_pulse_summaries"]
+    assert_equal %w[p90_duration histogram], expected["rails_pulse_summaries"]
     assert_equal %w[baseline_computed_at], expected["rails_pulse_queries"]
   end
 

@@ -73,9 +73,10 @@ module RailsPulse
             .to_a
 
           routes = RailsPulse::Route.where(id: rows.map(&:route_id)).index_by(&:id)
+          distributions = RailsPulse::WindowDistribution.routes(range).call(rows.map(&:route_id))
           data = rows.filter_map do |row|
             route = routes[row.route_id]
-            RouteSerializer.serialize(route, stats: stats_for(row)) if route
+            RouteSerializer.serialize(route, stats: stats_for(row, distributions[row.route_id])) if route
           end
 
           meta = { total: total, limit: limit, offset: offset }
@@ -94,12 +95,12 @@ module RailsPulse
           integer_param(:min_requests, 1, 1..MAX_INTEGER)
         end
 
-        def stats_for(row)
+        def stats_for(row, distribution)
           {
             request_count:   row.request_count.to_i,
             avg_duration_ms: row.avg_duration.to_f.round(1),
             error_count:     row.error_count.to_i
-          }
+          }.merge(distribution: distribution_json(distribution))
         end
       end
     end

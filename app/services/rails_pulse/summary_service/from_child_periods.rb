@@ -7,9 +7,13 @@ module RailsPulse
     # The database combines the children in one GROUP BY, so Ruby receives
     # one row per summarizable however many child periods there are. Counts,
     # totals, averages, min, max, status counts and the standard deviation
-    # combine exactly. Percentiles are the count-weighted average of the
-    # children's, the same weighting Tables::Base applies when a dashboard
-    # range spans several periods.
+    # combine exactly. Percentiles are read from the children's histograms,
+    # merged, so they describe the period's whole distribution to within the
+    # histogram's ~5%. A child summarized before summaries stored histograms
+    # has none to merge; a subject with such a child gets the count-weighted
+    # average of its children's percentiles instead, as Tables::Base does
+    # when a dashboard range spans several periods, and no histogram, so
+    # nothing built on it later passes the gap off as complete.
     #
     # Only plain SUM, MIN, MAX and arithmetic are used, so the query runs
     # unchanged on SQLite (which has no STDDEV or, without its math
@@ -51,19 +55,22 @@ module RailsPulse
       # Always exactly one row, even for an empty period (see SummaryService).
       def request_rows
         combined = combined_of("RailsPulse::Request")[0]
+        histogram = histograms_of("RailsPulse::Request")[0]
 
-        [ row("RailsPulse::Request", 0).merge(duration_metrics(combined), status_metrics(combined)) ]
+        [ row("RailsPulse::Request", 0).merge(duration_metrics(combined, histogram), status_metrics(combined)) ]
       end
 
       def route_rows
+        histograms = histograms_of("RailsPulse::Route")
         combined_of("RailsPulse::Route").map do |route_id, combined|
-          row("RailsPulse::Route", route_id).merge(duration_metrics(combined), status_metrics(combined))
+          row("RailsPulse::Route", route_id).merge(duration_metrics(combined, histograms[route_id]), status_metrics(combined))
         end
       end
 
       def query_rows
+        histograms = histograms_of("RailsPulse::Query")
         combined_of("RailsPulse::Query").map do |query_id, combined|
-          row("RailsPulse::Query", query_id).merge(duration_metrics(combined))
+          row("RailsPulse::Query", query_id).merge(duration_metrics(combined, histograms[query_id]))
         end
       end
 
@@ -74,12 +81,13 @@ module RailsPulse
         # A job whose row has gone (count-based cleanup) has nothing to
         # summarize against.
         known_job_ids = Job.where(id: combined_by_job.keys).pluck(:id).to_set
+        histograms = histograms_of("RailsPulse::Job")
 
         combined_by_job.filter_map do |job_id, combined|
           next unless known_job_ids.include?(job_id)
 
           row("RailsPulse::Job", job_id).merge(
-            duration_metrics(combined),
+            duration_metrics(combined, histograms[job_id]),
             status_metrics(combined).slice(:error_count, :success_count)
           )
         end
@@ -118,7 +126,35 @@ module RailsPulse
         combined_children.fetch(summarizable_type, {})
       end
 
-      def duration_metrics(combined)
+      # The children's histograms merged per summarizable, or nil for one
+      # with a child that has traffic but no histogram. Parsed in Ruby, since
+      # no database can sum JSON maps portably; one row per child per
+      # summarizable, each a few hundred bytes.
+      def merged_histograms
+        @merged_histograms ||= begin
+          incomplete = Hash.new { |hash, type| hash[type] = Set.new }
+          merged = Summary
+            .where(period_type: @child_period_type, period_start: @child_starts)
+            .where(count: 1..)
+            .where.not(summarizable_type: "RailsPulse::ExceptionGroup")
+            .pluck(:summarizable_type, :summarizable_id, :histogram)
+            .each_with_object({}) do |(type, id, json), by_type|
+              if json.nil?
+                incomplete[type] << id
+              else
+                ((by_type[type] ||= {})[id] ||= DurationHistogram.new).merge!(DurationHistogram.load(json).counts)
+              end
+            end
+          incomplete.each { |type, ids| ids.each { |id| merged.fetch(type, {}).delete(id) } }
+          merged
+        end
+      end
+
+      def histograms_of(summarizable_type)
+        merged_histograms.fetch(summarizable_type, {})
+      end
+
+      def duration_metrics(combined, histogram)
         return Metrics.duration([]) unless combined
 
         count = combined[:count].to_i
@@ -135,14 +171,27 @@ module RailsPulse
           min_duration: combined[:min_duration]&.to_f,
           max_duration: combined[:max_duration]&.to_f,
           total_duration: total,
-          **PERCENTILES.keys.index_with { |column| weighted_percentile(combined, column) },
+          **PERCENTILES.to_h { |column, quantile| [ column, percentile(combined, histogram, column, quantile) ] },
           stddev_duration: Statistics.pooled_stddev(
             count: count,
             within_sum: combined[:stddev_within_sum],
             weighted_mean_sum: combined[:weighted_mean_sum],
             weighted_square_sum: combined[:weighted_square_sum]
-          )
+          ),
+          histogram: histogram && !histogram.empty? ? histogram.dump : nil
         }
+      end
+
+      # Clamped to the exact minimum and maximum, which the histogram only
+      # knows to within a bucket, so a period of identical durations reads
+      # back exactly.
+      def percentile(combined, histogram, column, quantile)
+        return weighted_percentile(combined, column) if histogram.nil? || histogram.empty?
+
+        value = DurationHistogram.percentile(counts: histogram.counts, exact_sorted: [], percentile: quantile)
+        min = combined[:min_duration]&.to_f
+        max = combined[:max_duration]&.to_f
+        min && max ? value.clamp(min, max) : value
       end
 
       def weighted_percentile(combined, column)

@@ -6,7 +6,9 @@ module RailsPulse
       module_function
 
       # `durations` must be sorted. Empty input yields count 0 and nil
-      # percentiles, which is what an idle period should record.
+      # percentiles and histogram, which is what an idle period should
+      # record. The histogram is what lets this period's distribution be
+      # merged with others' (FromChildPeriods, WindowPercentiles).
       def duration(durations)
         avg = durations.any? ? durations.sum.to_f / durations.size : 0
 
@@ -17,7 +19,8 @@ module RailsPulse
           max_duration: durations.last,
           total_duration: durations.sum,
           **PERCENTILES.transform_values { |quantile| Statistics.calculate_percentile(durations, quantile) },
-          stddev_duration: Statistics.calculate_stddev(durations, avg)
+          stddev_duration: Statistics.calculate_stddev(durations, avg),
+          histogram: DurationHistogram.dump_of(durations)
         }
       end
 

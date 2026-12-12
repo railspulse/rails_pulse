@@ -137,7 +137,8 @@ module RailsPulse
           stddev_duration: Statistics.pooled_stddev(
             count: count, within_sum: 0,
             weighted_mean_sum: total, weighted_square_sum: sum_of_squares
-          )
+          ),
+          histogram: DurationHistogram.dump_of(sorted_durations, rollup.histogram_counts)
         }
       end
 

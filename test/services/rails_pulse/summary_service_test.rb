@@ -103,6 +103,25 @@ module RailsPulse
       end
     end
 
+    # The histogram is what later lets this hour be merged with others into
+    # a day's, or a window's, percentiles.
+    test "an hour's histogram holds its raw durations and its rollups'" do
+      travel_to @hour_start + 1.minute do
+        [ 100.0, 300.0 ].each do |duration|
+          RailsPulse::Request.create!(
+            route: @route, duration: duration, status: 200,
+            request_uuid: SecureRandom.uuid, occurred_at: Time.current
+          )
+        end
+      end
+      write_route_rollup([ 10.0, 20.0, 30.0 ])
+
+      SummaryService.new("hour", @hour_start).perform
+
+      assert_equal 5, DurationHistogram.load(route_summary.histogram).total
+      assert_equal 5, DurationHistogram.load(overall_summary.histogram).total
+    end
+
     test "a route whose every request was folded still gets a summary row" do
       write_route_rollup([ 15.0, 25.0 ])
 
@@ -372,6 +391,7 @@ module RailsPulse
       assert_nil summary.p95_duration
       assert_nil summary.p99_duration
       assert_nil summary.stddev_duration
+      assert_nil summary.histogram
     end
     # ============================================================================
     # In-Progress Periods

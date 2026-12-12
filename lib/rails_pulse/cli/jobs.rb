@@ -21,6 +21,7 @@ module RailsPulse
         [ "Failures",  8, :failures_count ],
         [ "Fail %",    8, :failure_rate ],
         [ "Avg (ms)", 10, :avg_duration ],
+        [ "p95 (ms)", 10, :p95_duration ],
         [ "Max (ms)", 10, :max_duration ]
       ].freeze
 
@@ -32,8 +33,8 @@ module RailsPulse
         failure rate (%), and average duration in milliseconds.
 
         With --since and/or --until (ISO 8601) each row covers that window instead,
-        and only jobs that ran in it are listed. p95 and p99 appear in --json output
-        when one summary period covers the window:
+        and only jobs that ran in it are listed, with the window's p95, merged
+        from the summaries' duration histograms (within about 5%):
           --since 2026-06-01T00:00:00Z --until 2026-06-02T00:00:00Z
 
         Filter to jobs that have failed (inside the window, when one is given):
@@ -42,7 +43,7 @@ module RailsPulse
         Restrict to one job class:
           --job GenerateReportJob
 
-        Use --json to also see p95 and p99 duration percentiles and meta.window.
+        Use --json to also see the full distribution (stats.distribution) and meta.window.
       DESC
       option :limit,  type: :numeric, default: 25,    desc: "Max records to return (1–500)"
       option :offset, type: :numeric, default: 0,     desc: "Number of records to skip (for pagination)"
@@ -50,7 +51,7 @@ module RailsPulse
       option :until,  type: :string,                  desc: "Window end (ISO 8601)"
       option :job,    type: :string,                  desc: "Exact job class name"
       option :status, type: :string,                  desc: "Filter by status — 'failed' returns only jobs with failures"
-      option :json,   type: :boolean, default: false, desc: "Output raw JSON including meta envelope and p95/p99 durations"
+      option :json,   type: :boolean, default: false, desc: "Output raw JSON including meta envelope and p50/p95/p99 durations"
       def list
         with_error_handling do
           params = { limit: options[:limit], offset: options[:offset] }

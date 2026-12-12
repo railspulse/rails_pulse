@@ -136,6 +136,26 @@ module RailsPulse
           meta[:sampled_detail] = true if RailsPulse.configuration.detail_capture_settings
           meta
         end
+
+        # A WindowDistribution::Result as a stats object: the figures, how many
+        # durations they describe, the bounds actually read and their basis,
+        # or the note saying why they were withheld.
+        def distribution_json(result)
+          return { note: result.note } if result.omitted?
+
+          {
+            avg_ms: result.avg&.round(1),
+            min_ms: result.min&.round(1),
+            max_ms: result.max&.round(1),
+            p50_ms: result.p50&.round(1),
+            p95_ms: result.p95&.round(1),
+            p99_ms: result.p99&.round(1),
+            count:  result.count,
+            since:  result.since&.utc&.iso8601,
+            until:  result.until.utc.iso8601,
+            basis:  result.basis
+          }
+        end
       end
     end
   end

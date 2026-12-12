@@ -58,9 +58,9 @@ module RailsPulse
       assert_in_delta expected, summary("RailsPulse::Request", 0, "day", @day).stddev_duration, 0.01
     end
 
-    test "a day's percentiles are the traffic-weighted average of its hours'" do
-      # Distinct durations in each hour, so every percentile differs from the
-      # others and a column weighted from the wrong child column shows up.
+    # Averaging the hours' percentiles would put the day's median at 203ms,
+    # a value no request came near; the merged histograms put it at 80ms.
+    test "a day's percentiles describe its whole distribution, read from its hours' histograms" do
       early = (1..10).map { |i| i * 10.0 }
       late = [ 200.0, 300.0, 500.0, 800.0, 1_300.0 ]
       early.each { |d| request_at(@day + 2.hours, d) }
@@ -68,18 +68,44 @@ module RailsPulse
 
       summarize("day", @day)
       day = summary("RailsPulse::Request", 0, "day", @day)
+      all = (early + late).sort
 
-      expected = SummaryService::PERCENTILES.to_h do |column, quantile|
-        weighted = early.size * Statistics.calculate_percentile(early, quantile) +
-          late.size * Statistics.calculate_percentile(late, quantile)
-        [ column, weighted / (early.size + late.size) ]
-      end
+      SummaryService::PERCENTILES.each do |column, quantile|
+        expected = Statistics.calculate_percentile(all, quantile)
 
-      assert_equal expected.size, expected.values.uniq.size, "percentiles under test should all differ"
-      expected.each do |column, value|
-        # MySQL stores the summaries' float columns in single precision.
-        assert_in_delta value, day.public_send(column), 0.01, column
+        assert_in_delta expected, day.public_send(column), expected * 0.05, column
       end
+    end
+
+    test "a day's histogram merges its hours'" do
+      [ 10.0, 20.0 ].each { |d| request_at(@day + 2.hours, d) }
+      request_at(@day + 9.hours, 500.0)
+
+      summarize("day", @day)
+      histogram = DurationHistogram.load(summary("RailsPulse::Request", 0, "day", @day).histogram)
+
+      assert_equal 3, histogram.total
+    end
+
+    # Hours summarized before summaries stored histograms have none to merge,
+    # so the day falls back to the weighted average and stores no histogram
+    # that would pass the gap off as the whole day.
+    test "a day with an hour that has no histogram averages its hours' percentiles and stores none" do
+      early = (1..10).map { |i| i * 10.0 }
+      late = [ 200.0, 300.0, 500.0, 800.0, 1_300.0 ]
+      early.each { |d| request_at(@day + 2.hours, d) }
+      late.each { |d| request_at(@day + 9.hours, d) }
+      summarize("hour", @day + 2.hours)
+      summary("RailsPulse::Request", 0, "hour", @day + 2.hours).update_columns(histogram: nil)
+
+      summarize("day", @day)
+      day = summary("RailsPulse::Request", 0, "day", @day)
+      weighted = (early.size * Statistics.calculate_percentile(early, 0.5) +
+        late.size * Statistics.calculate_percentile(late, 0.5)) / (early.size + late.size)
+
+      # MySQL stores the summaries' float columns in single precision.
+      assert_in_delta weighted, day.p50_duration, 0.01
+      assert_nil day.histogram
     end
 
     test "a day's query and job rows are rolled up from their hours" do

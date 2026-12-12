@@ -297,6 +297,43 @@ module RailsPulse
           assert_equal 0, body["data"].second["stats"]["error_count"]
         end
 
+        # The distribution covers the whole window, read from the summaries'
+        # histograms, so a before/after comparison reads the same population
+        # however long ago it was and whatever cleanup has deleted since.
+        test "time range adds the window's distribution to route stats" do
+          hour = summarized_route_hour([ 100.0, 200.0, 300.0, 400.0, 500.0 ])
+          RailsPulse::Request.where(route: @window_route).delete_all
+          RailsPulse::Request.create!(route: @window_route, duration: 50.0, status: 200, request_uuid: "window-kept",
+                                      occurred_at: hour + 30.minutes)
+
+          get rails_pulse.api_v1_routes_path,
+              headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+              params: { since: hour.iso8601, until: (hour + 1.hour).iso8601, path: "/window" }
+          distribution = JSON.parse(response.body)["data"].first["stats"]["distribution"]
+
+          assert_equal 5, distribution["count"]
+          assert_in_delta 300.0, distribution["avg_ms"]
+          assert_in_delta 100.0, distribution["min_ms"]
+          assert_in_delta 500.0, distribution["max_ms"]
+          assert_in_delta 300.0, distribution["p50_ms"], 300.0 * 0.05
+          assert_in_delta 480.0, distribution["p95_ms"], 480.0 * 0.05
+          assert_equal "approximate", distribution["basis"]
+          assert_equal hour.utc.iso8601, distribution["since"]
+        end
+
+        test "the distribution is withheld with a reason when a summary in the window has no histogram" do
+          hour = summarized_route_hour([ 100.0, 200.0 ])
+          RailsPulse::Summary.where(period_start: hour).update_all(histogram: nil)
+
+          get rails_pulse.api_v1_routes_path,
+              headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+              params: { since: hour.iso8601, until: (hour + 1.hour).iso8601, path: "/window" }
+          distribution = JSON.parse(response.body)["data"].first["stats"]["distribution"]
+
+          refute_includes distribution.keys, "p95_ms"
+          assert_includes distribution["note"], "duration histograms"
+        end
+
         test "sort by error_count without since defaults to the last 24 hours" do
           get rails_pulse.api_v1_routes_path,
               headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
@@ -349,6 +386,21 @@ module RailsPulse
 
           assert_empty body["data"]
           assert_equal RailsPulse::Route.count, body["meta"]["total"]
+        end
+
+        private
+
+        # Requests on a route of their own in one finished hour, summarized
+        # as SummaryJob would.
+        def summarized_route_hour(durations)
+          hour = 3.hours.ago.beginning_of_hour
+          @window_route = RailsPulse::Route.create!(http_methods: '["GET"]', path: "/window", controller_action: "window#show")
+          durations.each_with_index do |duration, i|
+            RailsPulse::Request.create!(route: @window_route, duration: duration, status: 200,
+                                        request_uuid: "window-#{i}", occurred_at: hour + i.minutes)
+          end
+          RailsPulse::SummaryService.new("hour", hour).perform
+          hour
         end
       end
     end

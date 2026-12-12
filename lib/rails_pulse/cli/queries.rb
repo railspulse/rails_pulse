@@ -15,6 +15,7 @@ module RailsPulse
         [ "SQL",   50, :normalized_sql ],
         [ "Execs",  7, :executions ],
         [ "Avg ms", 8, :avg_duration_ms ],
+        [ "p95 ms", 8, :p95_ms ],
         [ "Max ms", 8, :max_duration_ms ],
         [ "Total ms", 10, :total_duration_ms ],
         [ "N+1",    5, :max_repetition_count ]
@@ -55,7 +56,10 @@ module RailsPulse
           result = client.get("/queries", params)
 
           if result["data"].any? { |q| q["stats"] }
-            rows = result["data"].map { |q| q.merge(q["stats"] || {}) }
+            rows = result["data"].map do |q|
+              stats = q["stats"] || {}
+              q.merge(stats, "p95_ms" => stats.dig("distribution", "p95_ms"))
+            end
             Formatter.render(result.merge("data" => rows), json: options[:json], columns: STATS_COLUMNS)
           else
             Formatter.render(result, json: options[:json], columns: COLUMNS)
