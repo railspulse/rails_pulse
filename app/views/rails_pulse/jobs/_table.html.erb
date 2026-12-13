@@ -5,6 +5,7 @@
   { field: :failures_count_sort, label: 'Failures', class: 'w-24' },
   { field: :p95_duration_sort, label: 'P95', class: 'w-32' },
   { field: :p99_duration_sort, label: 'P99', class: 'w-32' },
+  { field: :total_time_sort, label: 'Total time', class: 'w-28' },
   { field: nil, label: 'Tags', class: 'w-32', sortable: false }
 ] %>
 
@@ -32,6 +33,9 @@
           </td>
           <td>
             <%= row.p99_duration ? "#{row.p99_duration.round(0)} ms" : "—" %>
+          </td>
+          <td class="whitespace-nowrap">
+            <%= human_readable_total_time(row.total_time) %>
           </td>
           <td>
             <% tags = JSON.parse(row.tags || "[]") rescue [] %>

@@ -390,4 +390,41 @@ class RailsPulse::FormattingHelperTest < ActionView::TestCase
     refute_empty occurred_at_result
     refute_empty time_ago_result
   end
+
+  # human_readable_total_time
+
+  test "human_readable_total_time shows milliseconds under a second" do
+    assert_equal "850 ms", human_readable_total_time(850.4)
+  end
+
+  test "human_readable_total_time shows seconds under a minute" do
+    assert_equal "12.3 s", human_readable_total_time(12_345)
+  end
+
+  test "human_readable_total_time shows minutes under an hour" do
+    assert_equal "14 min", human_readable_total_time(14 * 60_000 + 20_000)
+  end
+
+  test "human_readable_total_time shows hours under two days" do
+    assert_equal "4.2 h", human_readable_total_time(4.2 * 3_600_000)
+  end
+
+  test "human_readable_total_time shows days from two days up" do
+    assert_equal "3.5 d", human_readable_total_time(3.5 * 86_400_000)
+  end
+
+  test "human_readable_total_time shows zero as 0 ms" do
+    assert_equal "0 ms", human_readable_total_time(0)
+  end
+
+  test "human_readable_total_time shows a dash for nil" do
+    assert_equal "—", human_readable_total_time(nil)
+  end
+
+  test "human_readable_total_time rolls up at each boundary" do
+    assert_equal "1.0 s", human_readable_total_time(1_000)
+    assert_equal "1 min", human_readable_total_time(60_000)
+    assert_equal "1.0 h", human_readable_total_time(3_600_000)
+    assert_equal "2.0 d", human_readable_total_time(2 * 86_400_000)
+  end
 end

@@ -65,7 +65,7 @@ module RailsPulse
     end
 
     def default_table_sort
-      show_action? ? "occurred_at desc" : "p95_duration desc"
+      show_action? ? "occurred_at desc" : "total_time_sort desc"
     end
 
     def build_table_results
@@ -118,9 +118,6 @@ module RailsPulse
     def default_time_range_key
       :last_14_days
     end
-
-    # Routes::Tables::Index handles index-page sorting; only apply ransack sort on show.
-    def apply_ransack_sort? = show_action?
 
     def set_route
       @route = Route.find(params[:id])

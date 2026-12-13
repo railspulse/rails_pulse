@@ -147,6 +147,10 @@ module RailsPulse
       Arel.sql("SUM(rails_pulse_summaries.success_count)")
     end
 
+    ransacker :total_time_sort do
+      Arel.sql("SUM(rails_pulse_summaries.count * rails_pulse_summaries.avg_duration)")
+    end
+
     ransacker :total_time_consumed_sort do
       Arel.sql("SUM(rails_pulse_summaries.count * rails_pulse_summaries.avg_duration)")
     end

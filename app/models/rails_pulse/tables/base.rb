@@ -3,6 +3,10 @@ module RailsPulse
     class Base
       WEIGHTED_P95 = "SUM(rails_pulse_summaries.p95_duration * rails_pulse_summaries.count) / NULLIF(SUM(rails_pulse_summaries.count), 0)"
       WEIGHTED_P99 = "SUM(rails_pulse_summaries.p99_duration * rails_pulse_summaries.count) / NULLIF(SUM(rails_pulse_summaries.count), 0)"
+      # Time spent across every run in the window: how often it ran times how
+      # long it took. It ranks what costs the most overall, so a fast route
+      # hit constantly can outrank a slow one hit twice a day.
+      TOTAL_TIME = "SUM(rails_pulse_summaries.count * rails_pulse_summaries.avg_duration)"
 
       def initialize(ransack_query:, period_type: nil, params:, disabled_tags: [], show_non_tagged: true)
         @ransack_query = ransack_query
@@ -80,9 +84,7 @@ module RailsPulse
         raise NotImplementedError
       end
 
-      def default_sort
-        raise NotImplementedError
-      end
+      def default_sort = Arel.sql(TOTAL_TIME).desc
     end
   end
 end

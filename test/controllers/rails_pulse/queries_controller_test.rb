@@ -504,6 +504,24 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:table_data)
   end
 
+  test "index shows a sortable Total time column" do
+    setup_basic_test_data
+
+    get rails_pulse_engine.queries_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time/
+  end
+
+  test "index marks Total time as the sort column before any sort is chosen" do
+    setup_basic_test_data
+
+    get rails_pulse_engine.queries_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time[[:space:]]*▼/
+  end
+
   test "index with ascending sort" do
     setup_basic_test_data
 

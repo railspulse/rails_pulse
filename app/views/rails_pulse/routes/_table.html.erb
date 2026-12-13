@@ -5,6 +5,7 @@
   { field: :p95_duration_sort,       label: "P95",      class: "w-32" },
   { field: :p99_duration_sort,       label: "P99",      class: "w-32" },
   { field: :count_sort,              label: "Requests", class: "w-24" },
+  { field: :total_time_sort,         label: "Total time", class: "w-28" },
   { field: nil,                      label: "Tags",     class: "w-32" },
 ] %>
 
@@ -31,6 +32,7 @@
           <td class="whitespace-nowrap"><%= summary.p99_duration.to_i %>
             ms</td>
           <td class="whitespace-nowrap"><%= number_with_delimiter summary.count %></td>
+          <td class="whitespace-nowrap"><%= human_readable_total_time(summary.total_time) %></td>
           <td class="whitespace-nowrap"><%= display_tag_badges(summary.tags) %></td>
         </tr>
       <% end %>

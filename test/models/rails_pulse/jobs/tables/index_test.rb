@@ -283,19 +283,39 @@ module RailsPulse
 
         # Sorting Tests
 
-        test "default sort is count DESC" do
-          results = create_table
+        test "default sort is total time, largest first" do
+          totals = create_table.map { |row| row.total_time.to_f }
 
-          results_array = results.to_a
+          assert_operator totals.size, :>, 1, "Expected several jobs in the fixture window"
+          assert_equal totals.sort.reverse, totals
+        end
 
-          if results_array.length > 1
-            first_count = results_array.first.count.to_i
-            last_count = results_array.last.count.to_i
+        test "sorts by total_time_sort ascending" do
+          @ransack_query = RailsPulse::Summary.ransack({
+            period_start_gteq: @start_time,
+            period_start_lt: @end_time,
+            s: "total_time_sort asc"
+          })
 
-            assert_operator first_count, :>=, last_count
-          else
-            assert_kind_of ActiveRecord::Relation, results
-          end
+          totals = create_table.map { |row| row.total_time.to_f }
+
+          assert_operator totals.size, :>, 1
+          assert_equal totals.sort, totals
+        end
+
+        # Calculation Tests
+
+        test "total_time is each summary's count times its average, summed" do
+          row = create_table.first
+
+          assert row, "Expected job summary fixtures within the test time range"
+          expected = RailsPulse::Summary
+            .where(summarizable_type: "RailsPulse::Job", summarizable_id: row.job_id, period_type: "hour")
+            .where(period_start: @start_time...@end_time)
+            .sum { |summary| summary.count * summary.avg_duration.to_f }
+
+          assert_operator expected, :>, 0
+          assert_in_delta expected, row.total_time.to_f, 0.01
         end
 
         test "sorts by name asc" do

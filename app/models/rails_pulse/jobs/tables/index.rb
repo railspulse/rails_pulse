@@ -45,7 +45,8 @@ module RailsPulse
             "#{WEIGHTED_P99} as p99_duration",
             "SUM(rails_pulse_summaries.count) as count",
             "SUM(rails_pulse_summaries.error_count) as error_count",
-            "SUM(rails_pulse_summaries.success_count) as success_count"
+            "SUM(rails_pulse_summaries.success_count) as success_count",
+            "#{TOTAL_TIME} as total_time"
           ]
         end
 
@@ -59,6 +60,8 @@ module RailsPulse
             grouped_query.order(Arel.sql("AVG(rails_pulse_summaries.avg_duration)").send(direction))
           when "max_duration_sort"
             grouped_query.order(Arel.sql("MAX(rails_pulse_summaries.max_duration)").send(direction))
+          when "total_time_sort"
+            grouped_query.order(Arel.sql(TOTAL_TIME).send(direction))
           when "p95_duration_sort"
             grouped_query.order(Arel.sql(WEIGHTED_P95).send(direction))
           when "p99_duration_sort"
@@ -69,8 +72,6 @@ module RailsPulse
             grouped_query.order(Arel.sql("SUM(rails_pulse_summaries.error_count)").send(direction))
           end
         end
-
-        def default_sort = Arel.sql("SUM(rails_pulse_summaries.count)").desc
       end
     end
   end

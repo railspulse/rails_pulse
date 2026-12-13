@@ -469,10 +469,6 @@ class ChartTableConcernTest < ActionController::TestCase
 
   # Hook Tests
 
-  test "apply_ransack_sort? returns true by default" do
-    assert @controller.send(:apply_ransack_sort?)
-  end
-
   test "duration_range_type returns :route by default" do
     assert_equal :route, @controller.send(:duration_range_type)
   end

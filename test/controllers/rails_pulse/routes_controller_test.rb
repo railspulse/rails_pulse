@@ -59,7 +59,7 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
     # For index action
     controller.stubs(:action_name).returns("index")
 
-    assert_equal "p95_duration desc", controller.send(:default_table_sort)
+    assert_equal "total_time_sort desc", controller.send(:default_table_sort)
 
     # For show action
     controller.stubs(:action_name).returns("show")
@@ -863,6 +863,36 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_nil assigns(:table_data)
+  end
+
+  test "index shows a sortable Total time column" do
+    setup_basic_test_data
+
+    get rails_pulse.routes_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time/
+  end
+
+  test "index marks Total time as the sort column before any sort is chosen" do
+    setup_basic_test_data
+
+    get rails_pulse.routes_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time[[:space:]]*▼/
+  end
+
+  test "index sorts by total time" do
+    setup_basic_test_data
+
+    get rails_pulse.routes_path, params: { q: { s: "total_time_sort asc" } }
+
+    assert_response :success
+    totals = assigns(:table_data).to_a.map { |row| row.total_time.to_f }
+
+    assert_operator totals.size, :>, 1
+    assert_equal totals.sort, totals
   end
 
   test "index sorts by count" do

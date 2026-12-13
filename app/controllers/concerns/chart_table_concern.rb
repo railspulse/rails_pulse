@@ -81,7 +81,7 @@ module ChartTableConcern
   def setup_table_data(ransack_params)
     table_ransack_params = build_table_ransack_params(ransack_params)
     @ransack_query = table_model.ransack(table_ransack_params)
-    @ransack_query.sorts = default_table_sort if @ransack_query.sorts.empty? && apply_ransack_sort?
+    @ransack_query.sorts = default_table_sort if @ransack_query.sorts.empty?
 
     table_results = build_table_results
     handle_pagination
@@ -221,10 +221,6 @@ module ChartTableConcern
   # Hook: override to change the threshold type passed to setup_duration_range.
   # Return :query for query controllers, :job for job controllers, etc.
   def duration_range_type = :route
-
-  # Hook: override to return false when the table's own query handles sorting
-  # (e.g. index pages that delegate to a Tables::Index class).
-  def apply_ransack_sort? = true
 
   # Abstract methods - must be implemented by including controllers
 

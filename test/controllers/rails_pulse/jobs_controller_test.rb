@@ -44,18 +44,21 @@ class RailsPulse::JobsControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:available_queues)
   end
 
-  test "index action orders jobs by runs_count desc" do
+  test "index sorts jobs by total time, largest first, by default" do
     get rails_pulse.jobs_path
 
     assert_response :success
-    jobs = assigns(:table_data).to_a.to_a
+    sort = assigns(:ransack_query).sorts.first
 
-    # Verify jobs are ordered by runs_count desc
-    if jobs.size > 1
-      jobs.each_cons(2) do |current, next_job|
-        assert_operator current.runs_count, :>=, next_job.runs_count
-      end
-    end
+    assert_equal "total_time_sort", sort.name
+    assert_equal "desc", sort.dir
+  end
+
+  test "index shows a sortable Total time column" do
+    get rails_pulse.jobs_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time/
   end
 
   test "index action with ransack search by name" do
