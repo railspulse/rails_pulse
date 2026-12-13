@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The P95 cards on the dashboard and the Routes, Queries and Jobs pages now show the P95 of every request in the window, to within about 5%, instead of an average of each period's P95, which read low when slow requests clustered in some routes or days.
 - On phones and tablets, request and job run pages no longer split names mid-word, run the last two trace axis labels together, or squeeze the operations timeline to a sliver.
 - The JSON API's controller action filters (`route` on queries and requests, `search` and `controller_action` on routes) now accept a Ruby controller name such as `Api::V1::ClientsController#search` as well as the recorded `api/v1/clients#search`, so the CLI and MCP tools find an endpoint by the name it has in the code (#480).
 - A request whose path is longer than 255 characters is now tracked on MySQL instead of being dropped with a "Data too long" error; the stored path, and the request URL stored with an exception, are cut to 255 characters, so long paths sharing that prefix group into one route (#446).
