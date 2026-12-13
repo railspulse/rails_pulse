@@ -11,9 +11,9 @@ module RailsPulse
         @period_type     = period_type
         @window          = window
         @storage_pressure = storage_pressure
-        @route_thresholds = RailsPulse.configuration.route_thresholds
-        @query_thresholds = RailsPulse.configuration.query_thresholds
-        @job_thresholds   = RailsPulse.configuration.job_thresholds
+        @route_thresholds = RailsPulse::Thresholds.lines(:route)
+        @query_thresholds = RailsPulse::Thresholds.lines(:query)
+        @job_thresholds   = RailsPulse::Thresholds.lines(:job)
         @exception_thresholds = RailsPulse.configuration.exception_thresholds
       end
 

@@ -57,6 +57,33 @@ module RailsPulse
       assert_equal @now, @route.baseline_computed_at
     end
 
+    test "percentiles come from the days' histograms added together when every day has one" do
+      day_summary(@route, @today - 1.day, count: 80, p50: 100, p90: 100, p95: 100,
+                  histogram: RailsPulse::DurationHistogram.dump_of([ 100.0 ] * 80))
+      day_summary(@route, @today - 2.days, count: 20, p50: 1000, p90: 1000, p95: 1000,
+                  histogram: RailsPulse::DurationHistogram.dump_of([ 1000.0 ] * 20))
+
+      BaselineBuilder.new.perform
+      @route.reload
+
+      # Averaging the days' P95s would give 280ms; across the window the
+      # slowest 20% all took a second.
+      assert_in_delta 1000.0, @route.baseline_p95_duration, 50.0
+      assert_in_delta 1000.0, @route.baseline_p90_duration, 50.0
+      assert_in_delta 100.0, @route.baseline_p50_duration, 5.0
+      assert_equal 100, @route.baseline_sample_count
+    end
+
+    test "a subject with any day lacking a histogram keeps the averaged percentiles" do
+      day_summary(@route, @today - 1.day, count: 90, p50: 100, p90: 100, p95: 100,
+                  histogram: RailsPulse::DurationHistogram.dump_of([ 100.0 ] * 90))
+      day_summary(@route, @today - 2.days, count: 10, p50: 1000, p90: 1000, p95: 1000)
+
+      BaselineBuilder.new.perform
+
+      assert_in_delta 190.0, @route.reload.baseline_p95_duration, 0.001
+    end
+
     test "routes, queries and jobs each get their own baseline" do
       day_summary(@route, @today - 1.day, count: 5, p50: 10, p90: 20, p95: 30)
       day_summary(@query, @today - 1.day, count: 7, p50: 1, p90: 2, p95: 3)
@@ -203,11 +230,11 @@ module RailsPulse
       summary(subject, day, period_type: "day", **values)
     end
 
-    def summary(subject, period_start, period_type:, count:, p50:, p90:, p95:)
+    def summary(subject, period_start, period_type:, count:, p50:, p90:, p95:, histogram: nil)
       RailsPulse::Summary.create!(
         summarizable: subject, period_type: period_type,
         period_start: period_start, period_end: period_start.end_of_day,
-        count: count, p50_duration: p50, p90_duration: p90, p95_duration: p95
+        count: count, p50_duration: p50, p90_duration: p90, p95_duration: p95, histogram: histogram
       )
     end
 

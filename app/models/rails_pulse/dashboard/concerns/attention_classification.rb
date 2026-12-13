@@ -25,7 +25,7 @@ module RailsPulse
                 errors * total.to_f ]
             else
               [ :critical,
-                "#{p95.round(0).to_i}ms P95 · exceeds #{@route_thresholds[:critical]}ms threshold",
+                "#{p95.round(0).to_i}ms P95 · exceeds #{@route_thresholds[:critical].round}ms threshold",
                 "#{p95.round(0).to_i}ms P95",
                 "#{total} requests",
                 p95 ]
@@ -50,10 +50,10 @@ module RailsPulse
         def classify_query(p95, count)
           if p95 >= @query_thresholds[:critical]
             severity = :critical
-            reason   = "#{p95.round(0).to_i}ms P95 · exceeds #{@query_thresholds[:critical]}ms threshold"
+            reason   = "#{p95.round(0).to_i}ms P95 · exceeds #{@query_thresholds[:critical].round}ms threshold"
           elsif p95 >= @query_thresholds[:slow]
             severity = :warning
-            reason   = "#{p95.round(0).to_i}ms P95 · above #{@query_thresholds[:slow]}ms slow threshold"
+            reason   = "#{p95.round(0).to_i}ms P95 · above #{@query_thresholds[:slow].round}ms slow threshold"
           else
             return
           end
@@ -71,7 +71,7 @@ module RailsPulse
                 failures * runs.to_f ]
             else
               [ :critical,
-                "P95 #{p95.round(0).to_i}ms · exceeds #{@job_thresholds[:critical]}ms threshold",
+                "P95 #{p95.round(0).to_i}ms · exceeds #{@job_thresholds[:critical].round}ms threshold",
                 "#{p95.round(0).to_i}ms P95",
                 "#{runs} runs",
                 p95 ]

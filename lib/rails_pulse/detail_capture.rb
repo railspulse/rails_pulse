@@ -13,11 +13,13 @@ module RailsPulse
   # requests over the critical line, are kept regardless of the slots, up to
   # the same number an hour so an outage cannot flood the writer.
   #
-  # A route's lines come from its baseline P95 (AutoThresholds), reloaded
-  # from the routes table every REFRESH_INTERVAL; a route without a baseline
-  # uses `request_thresholds`. The budget is per process: the counters live
-  # in memory and decide on the request thread, before the payload is
-  # slimmed, so nothing here touches the database except the reload.
+  # Under `route_thresholds = :auto` a route's lines come from its baseline
+  # (Thresholds), reloaded from the routes table every REFRESH_INTERVAL; a
+  # route without a trusted baseline, and every route under fixed
+  # thresholds, uses Thresholds.request_lines. The budget is per process:
+  # the counters live in memory and decide on the request thread, before
+  # the payload is slimmed, so nothing here touches the database except the
+  # reload.
   class DetailCapture
     SLOTS_PER_HOUR = 6
     SLOT_SECONDS = 3600 / SLOTS_PER_HOUR
@@ -104,27 +106,40 @@ module RailsPulse
       return unless refresh_due?(now: now)
 
       @lines_loaded_at = now
-      return unless RailsPulse::BaselineBuilder.columns_available?
+      @fallback = RailsPulse::Thresholds.request_lines.freeze
+      @query_slow = query_slow_line
+      unless RailsPulse::Thresholds.auto?(:route) && RailsPulse::BaselineBuilder.columns_available?
+        @lines = {}.freeze
+        return
+      end
 
-      rows = RailsPulse::Route.where.not(baseline_p95_duration: nil)
+      rows = RailsPulse::Route
+        .where.not(baseline_p95_duration: nil)
+        .where(baseline_periods: RailsPulse::Thresholds::MIN_BASELINE_PERIODS..)
+        .where(baseline_sample_count: RailsPulse::Thresholds::MIN_BASELINE_SAMPLES..)
         .pluck(:controller_action, :path, :baseline_p95_duration)
       @lines = rows.to_h do |controller_action, path, p95|
-        [ [ controller_action, path ].freeze, RailsPulse::AutoThresholds.for(:route, p95).freeze ]
+        [ [ controller_action, path ].freeze, RailsPulse::Thresholds.from_p95(:route, p95).freeze ]
       end.freeze
     end
 
     private
 
-    # request_thresholds keys are the host's own, so a missing :slow or
-    # :critical means no line rather than a line at zero.
     def slow_and_critical(route_key)
-      lines = @lines[route_key] || RailsPulse.configuration.request_thresholds
-      [ lines.fetch(:slow, Float::INFINITY).to_f, lines.fetch(:critical, Float::INFINITY).to_f ]
+      lines = @lines[route_key] || (@fallback ||= RailsPulse::Thresholds.request_lines.freeze)
+      [ lines[:slow], lines[:critical] ]
     end
 
     def slow_query?(operations)
-      line = RailsPulse.configuration.query_thresholds.fetch(:slow, Float::INFINITY).to_f
+      line = (@query_slow ||= query_slow_line)
       operations.any? { |op| op[:operation_type] == "sql" && op[:duration].to_f >= line }
+    end
+
+    # A query is only fingerprinted into its Query row on the writer, so on
+    # the request thread its own baseline is unknown: the slow line is the
+    # configured one, or under :auto the fixed default.
+    def query_slow_line
+      RailsPulse::Thresholds.lines(:query)[:slow]
     end
 
     # Must be called holding @mutex.

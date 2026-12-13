@@ -80,7 +80,7 @@ module RailsPulse
         count error_count requests_per_minute error_rate_percentage
         route_path route_controller_action route_methods_sort
         execution_count total_time_consumed normalized_sql
-        summarizable_id summarizable_type
+        summarizable_id summarizable_type performance_status
       ]
     end
 
@@ -98,6 +98,19 @@ module RailsPulse
 
     ransacker :error_rate_percentage do
       Arel.sql("(rails_pulse_summaries.error_count * 100.0) / rails_pulse_summaries.count")
+    end
+
+    # The period's average against its own subject's lines: 0 healthy,
+    # 1 slow, 2 very slow, 3 critical (Thresholds). The all-requests
+    # rows have no subject and use the request lines.
+    ransacker :performance_status, type: :integer do
+      average = "rails_pulse_summaries.avg_duration"
+      subject_id = "rails_pulse_summaries.summarizable_id"
+      by_type = { "RailsPulse::Route" => :route, "RailsPulse::Query" => :query, "RailsPulse::Job" => :job }
+        .map { |type, kind| "WHEN '#{type}' THEN #{RailsPulse::Thresholds.status_sql(kind, average, subject_id)}" }
+
+      Arel.sql("(CASE rails_pulse_summaries.summarizable_type #{by_type.join(' ')} " \
+               "ELSE #{RailsPulse::Thresholds.request_status_sql(average, 'NULL')} END)")
     end
 
 

@@ -225,12 +225,22 @@ module RailsPulse
       assert_raises(ArgumentError) { build_config { @return_to_app_url = :root } }
     end
 
-    test "route_thresholds has slow very_slow and critical keys" do
+    test "route, query and job thresholds default to auto" do
       config = Configuration.new
 
-      assert_includes config.route_thresholds.keys, :slow
-      assert_includes config.route_thresholds.keys, :very_slow
-      assert_includes config.route_thresholds.keys, :critical
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.query_thresholds
+      assert_equal :auto, config.job_thresholds
+    end
+
+    test "threshold setters accept auto as a symbol or a string" do
+      config = Configuration.new
+      config.route_thresholds = { slow: 200 }
+      config.route_thresholds = "auto"
+      config.job_thresholds = :auto
+
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.job_thresholds
     end
 
     test "max_table_records has all expected table keys" do
@@ -598,14 +608,14 @@ module RailsPulse
 
     # Threshold Setter Validation Tests (Security Fix)
 
-    test "route_thresholds= validates hash type" do
+    test "route_thresholds= rejects anything but auto or a hash" do
       config = Configuration.new
 
       error = assert_raises ArgumentError do
         config.route_thresholds = "not a hash"
       end
 
-      assert_match(/must be a hash/i, error.message)
+      assert_match(/must be :auto or a hash of milliseconds/i, error.message)
     end
 
     test "route_thresholds= validates numeric values" do

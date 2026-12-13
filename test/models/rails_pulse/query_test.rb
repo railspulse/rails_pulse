@@ -74,7 +74,7 @@ class RailsPulse::QueryTest < ActiveSupport::TestCase
   end
 
   test "should include ransackable attributes" do
-    expected_attributes = %w[id normalized_sql average_query_time_ms execution_count total_time_consumed performance_status occurred_at]
+    expected_attributes = %w[id normalized_sql average_query_time_ms execution_count total_time_consumed occurred_at]
 
     assert_equal expected_attributes.sort, RailsPulse::Query.ransackable_attributes.sort
   end

@@ -21,7 +21,7 @@ module RailsPulse
     before_validation :set_request_uuid, on: :create
 
     def self.ransackable_attributes(auth_object = nil)
-      %w[id route_id occurred_at duration status status_category status_indicator route_path http_method controller_action response_size_bytes]
+      %w[id route_id occurred_at duration status status_category status_indicator performance_status route_path http_method controller_action response_size_bytes]
     end
 
     def self.ransackable_associations(auth_object = nil)
@@ -46,23 +46,15 @@ module RailsPulse
       Arel.sql("FLOOR(#{parent.table[:status].name} / 100)")
     end
 
+    # Against the route's own lines: 0 healthy, 1 slow, 2 very slow, 3
+    # critical (Thresholds). status_indicator is the name the requests
+    # table sorts by.
     ransacker :status_indicator do |parent|
-      # Calculate status indicator based on request_thresholds with safe defaults
-      config = RailsPulse.configuration rescue nil
-      thresholds = config&.request_thresholds || { slow: 500, very_slow: 1000, critical: 2000 }
+      Arel.sql(RailsPulse::Thresholds.request_status_sql("rails_pulse_requests.duration", "rails_pulse_requests.route_id"))
+    end
 
-      slow = thresholds[:slow] || 500
-      very_slow = thresholds[:very_slow] || 1000
-      critical = thresholds[:critical] || 2000
-
-      Arel.sql("
-        CASE
-          WHEN rails_pulse_requests.duration < #{slow} THEN 0
-          WHEN rails_pulse_requests.duration < #{very_slow} THEN 1
-          WHEN rails_pulse_requests.duration < #{critical} THEN 2
-          ELSE 3
-        END
-      ")
+    ransacker :performance_status, type: :integer do
+      Arel.sql(RailsPulse::Thresholds.request_status_sql("rails_pulse_requests.duration", "rails_pulse_requests.route_id"))
     end
 
     def to_s

@@ -23,7 +23,7 @@
           data-rails-pulse--chart-switcher-target="chartTypeInput"
         >
         <%= form.select :duration,
-          duration_options(:query),
+          duration_options(:query, subject: @query),
           { selected: @time_range&.selected_response_range },
           { class: "input" }
         %>

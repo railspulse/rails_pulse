@@ -1,9 +1,6 @@
 module RailsPulse
   class JobRun < RailsPulse::ApplicationRecord
     include Taggable
-    include HasPerformanceStatus
-
-    performance_status_attribute :duration
 
     self.table_name = "rails_pulse_job_runs"
 
@@ -25,7 +22,13 @@ module RailsPulse
     validates :occurred_at, presence: true
 
     def self.ransackable_attributes(auth_object = nil)
-      %w[id job_id run_id status occurred_at duration attempts adapter]
+      %w[id job_id run_id status occurred_at duration attempts adapter performance_status]
+    end
+
+    # Against the job's own lines: 0 healthy, 1 slow, 2 very slow, 3
+    # critical (Thresholds).
+    ransacker :performance_status, type: :integer do
+      Arel.sql(RailsPulse::Thresholds.status_sql(:job, "rails_pulse_job_runs.duration", "rails_pulse_job_runs.job_id"))
     end
 
     def self.ransackable_associations(auth_object = nil)

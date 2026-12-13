@@ -10,8 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The dashboard now says when cleanup itself has stopped, based on the last recorded cleanup run: a warning when `RailsPulse::CleanupJob` has never run with requests past retention or when its last run is over two days old, and a critical item when the last run failed. The Storage page's Cleanup panel also shows when cleanup last ran and what it deleted. (#358)
-- `rails rails_pulse:status` now closes with threshold suggestions, each with an initializer line to paste, when the last summarized day shows route, query or job thresholds that are too noisy or never fire. They are advice only and never change the exit status (#385).
-- Threshold recommendations (the status task, the insights API, `rails-pulse insights` and the MCP tool) now cover `job_thresholds` as well as routes and queries.
 - The Routes, Queries and Jobs tables have a Total time column (how often each ran times how long it took) and sort by it by default, so what costs the most overall comes first rather than what is slowest on a single visit (#397).
 - `config.default_disabled_tags` (for example `["ignored"]`) hides the listed tags in every dashboard session until a user switches them back on in Global Filters, so tagged noise stays hidden across logins and for the whole team (#331).
 - Summaries now record the P90 duration of each route, query and job alongside P50, P95 and P99, ready for automatic thresholds (#385). Upgrading adds a column, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until it exists.
@@ -24,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `route_thresholds`, `query_thresholds` and `job_thresholds` now default to `:auto`: each route, query and job is slow above its own usual P95 (from its baseline), very slow at twice that and critical at four times, so a report and an API call no longer share one line. Until a subject has three days of history it uses the old fixed defaults, and a threshold hash in the initializer still applies one set of lines to everything (#385).
+- The duration filters ("Slow", "Very slow", "Critical") compare each request, query or job run with its own route's, query's or job's lines, and a route, query or job page shows its lines in milliseconds (#385).
 - `config.store_full_details` now defaults to `:auto` outside development: each route keeps up to `config.full_details_per_hour` (60) requests an hour in full, errors and slow ones first, so stored detail stays flat as traffic grows while every chart and total still counts all traffic. Set `:all` to keep every request (#385).
 - `config.store_full_details` no longer takes the pre-release `{ above_threshold:, sample_rate_below: }` hash; setting one raises at boot with a pointer to `:auto`. The capture-rate warnings that tuned it are gone (#385).
 - Daily, weekly and monthly P50 to P99 on the dashboard now describe the whole period's distribution, to within about 5%, instead of averaging each hour's percentile. Periods summarized before upgrading keep their averaged values.
@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Navigation moves from the top bar into a left sidebar that can be collapsed to icons; the collapsed state is remembered per browser and restored without a flash on load.
 - The dashboard now opens with a status panel that says whether anything needs attention and which areas are affected, with the Needs Attention list directly beneath it and Deployments and Storage in a side column.
 - The dark theme is a warm charcoal instead of neutral grey, the theme toggle is labelled "Dark mode" or "Light mode" for the mode it switches to, and metric comparisons read "vs previous 7 days".
+- Removed the threshold suggestions from `GET insights` (`threshold_recommendations`), `rails-pulse insights` and the `rails_pulse_insights` MCP tool: automatic thresholds fit each route, query and job on their own (#385).
 - Dropped the `css-zero` development dependency: the base stylesheets and controllers that started from it are now maintained in the gem with their MIT attribution (#454). Gem development only; the built dashboard CSS is unchanged.
 
 ### Fixed

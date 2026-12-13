@@ -28,8 +28,7 @@ module ChartTableConcern
     @time_range = RailsPulse::TimeRange.resolve(
       params: params,
       session: session,
-      default_key: default_time_range_key,
-      duration_range_type: duration_range_type
+      default_key: default_time_range_key
     )
   end
 
@@ -60,7 +59,6 @@ module ChartTableConcern
       ransack_query: chart_ransack_query,
       period_type: period_type,
       window: @time_range&.window,
-      start_duration: @time_range&.start_duration,
       disabled_tags: session_disabled_tags,
       show_non_tagged: session[:show_non_tagged] != false,
       **chart_options
@@ -159,10 +157,7 @@ module ChartTableConcern
     # Add summarizable_type filter for polymorphic associations (queries, jobs)
     base_params.merge!(summarizable_type_eq: summarizable_type) if summarizable_type
 
-    # Only add duration filter if we have a meaningful threshold
-    if @time_range&.start_duration && @time_range.start_duration > 0
-      base_params[:avg_duration_gteq] = @time_range.start_duration
-    end
+    base_params[:performance_status_gteq] = @time_range.min_performance_status if @time_range&.min_performance_status
 
     # Scope to specific resource on show pages
     if show_action?
@@ -194,9 +189,7 @@ module ChartTableConcern
     end
 
     params.merge!(show_resource_filter)
-    if @time_range&.start_duration && @time_range.start_duration > 0
-      params[:duration_gteq] = @time_range.start_duration
-    end
+    params[:performance_status_gteq] = @time_range.min_performance_status if @time_range&.min_performance_status
     params
   end
 
@@ -212,15 +205,9 @@ module ChartTableConcern
     end
 
     params.merge!(summarizable_type_eq: summarizable_type) if summarizable_type
-    if @time_range&.start_duration && @time_range.start_duration > 0
-      params[:avg_duration_gteq] = @time_range.start_duration
-    end
+    params[:performance_status_gteq] = @time_range.min_performance_status if @time_range&.min_performance_status
     params
   end
-
-  # Hook: override to change the threshold type passed to setup_duration_range.
-  # Return :query for query controllers, :job for job controllers, etc.
-  def duration_range_type = :route
 
   # Abstract methods - must be implemented by including controllers
 

@@ -20,7 +20,7 @@ module RailsPulse
   class TimeRange
     Result = Struct.new(
       :window, :table_window, :period_type, :selected_time_range,
-      :zoom_start, :zoom_end, :start_duration, :selected_response_range,
+      :zoom_start, :zoom_end, :min_performance_status, :selected_response_range,
       keyword_init: true
     )
 
@@ -79,15 +79,14 @@ module RailsPulse
     end
     private_class_method :utc_zone?
 
-    def self.resolve(params:, session:, default_key: :last_24_hours, duration_range_type: :route)
-      new(params: params, session: session, default_key: default_key, duration_range_type: duration_range_type).resolve
+    def self.resolve(params:, session:, default_key: :last_24_hours)
+      new(params: params, session: session, default_key: default_key).resolve
     end
 
-    def initialize(params:, session:, default_key:, duration_range_type:)
+    def initialize(params:, session:, default_key:)
       @params = params
       @session = session
       @default_key = default_key
-      @duration_range_type = duration_range_type
     end
 
     def resolve
@@ -97,7 +96,7 @@ module RailsPulse
       period_type = time_diff_hours <= 25 ? "hour" : "day"
 
       zoom_start, zoom_end, table_start, table_end = resolve_zoom(start_time.to_i, end_time.to_i)
-      start_duration, selected_response_range = resolve_duration
+      min_performance_status, selected_response_range = resolve_duration
 
       Result.new(
         window: RailsPulse::TimeWindow.new(start_time, end_time),
@@ -106,14 +105,14 @@ module RailsPulse
         selected_time_range: selected_time_range.to_s,
         zoom_start: zoom_start,
         zoom_end: zoom_end,
-        start_duration: start_duration,
+        min_performance_status: min_performance_status,
         selected_response_range: selected_response_range
       ).freeze
     end
 
     private
 
-    attr_reader :params, :session, :default_key, :duration_range_type
+    attr_reader :params, :session, :default_key
 
     # -- Window resolution (priorities 1-6) ----------------------------------
 
@@ -331,25 +330,19 @@ module RailsPulse
 
     # -- Duration threshold -----------------------------------------------------
 
+    # The line picked in the page's duration filter, or else the global
+    # filter, as [the lowest status number to show (Thresholds.status_sql),
+    # the selection]. Each row is then compared against its own subject's
+    # lines, so the selection carries no milliseconds of its own.
     def resolve_duration
-      thresholds = RailsPulse.configuration.public_send("#{duration_range_type}_thresholds")
       duration_param = %i[avg_duration duration duration_gteq].filter_map { |key| scalar(ransack_params[key]) }.first
 
       if duration_param.present?
-        [ threshold_for(thresholds, duration_param), duration_param ]
+        [ RailsPulse::Thresholds.status_number(duration_param), duration_param ]
       elsif (global_threshold = session_global_filters["performance_threshold"]).present?
-        [ threshold_for(thresholds, global_threshold), global_threshold.to_sym ]
+        [ RailsPulse::Thresholds.status_number(global_threshold), global_threshold.to_sym ]
       else
-        [ 0, :all ]
-      end
-    end
-
-    def threshold_for(thresholds, key)
-      case key.to_sym
-      when :slow then thresholds[:slow]
-      when :very_slow then thresholds[:very_slow]
-      when :critical then thresholds[:critical]
-      else 0
+        [ nil, :all ]
       end
     end
   end

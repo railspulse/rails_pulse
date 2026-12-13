@@ -408,8 +408,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path
 
     assert_response :success
-    # start_duration should be 0 or nil
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
   end
 
   test "index with slow duration filter" do
@@ -418,9 +417,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 100ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 1, assigns(:time_range)&.min_performance_status
   end
 
   test "index with very_slow duration filter" do
@@ -429,9 +426,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "very_slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 500ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 2, assigns(:time_range)&.min_performance_status
   end
 
   test "index with critical duration filter" do
@@ -440,9 +435,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "critical" } }
 
     assert_response :success
-    # start_duration should be set (≥ 1000ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 3, assigns(:time_range)&.min_performance_status
   end
 
   test "index with invalid duration parameter" do
@@ -451,8 +444,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "invalid" } }
 
     assert_response :success
-    # Should ignore invalid parameter
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
   end
 
   test "duration filter passed to chart services" do
@@ -587,7 +579,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_nil assigns(:table_data)
-    assert_not_nil assigns(:time_range)&.start_duration
+    assert_equal 1, assigns(:time_range)&.min_performance_status
   end
 
   test "time range and sorting combined" do

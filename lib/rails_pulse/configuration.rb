@@ -200,10 +200,12 @@ module RailsPulse
       @enabled = true
       @api_free_text = :include
       @cloud = CloudSettings.new
-      @route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
+      # :auto judges each route, query and job against its own baseline
+      # (RailsPulse::Thresholds); a hash applies the same lines to all.
+      @route_thresholds = :auto
       @request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
-      @query_thresholds = { slow: 100, very_slow: 500, critical: 1000 }
-      @job_thresholds = { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+      @query_thresholds = :auto
+      @job_thresholds = :auto
       # Exception thresholds are occurrence counts over the dashboard period,
       # not durations — an exception has no duration.
       @exception_thresholds = { warning: 10, critical: 100 }
@@ -329,8 +331,7 @@ module RailsPulse
     # Custom setters for thresholds with validation to prevent SQL injection
     # via configuration values interpolated into queries
     def route_thresholds=(value)
-      validate_threshold_hash!(value, "route_thresholds")
-      @route_thresholds = value
+      @route_thresholds = subject_thresholds(value, "route_thresholds")
     end
 
     def request_thresholds=(value)
@@ -339,13 +340,11 @@ module RailsPulse
     end
 
     def query_thresholds=(value)
-      validate_threshold_hash!(value, "query_thresholds")
-      @query_thresholds = value
+      @query_thresholds = subject_thresholds(value, "query_thresholds")
     end
 
     def job_thresholds=(value)
-      validate_threshold_hash!(value, "job_thresholds")
-      @job_thresholds = value
+      @job_thresholds = subject_thresholds(value, "job_thresholds")
     end
 
     # Merge user-supplied caps into the defaults so tables added in newer
@@ -405,11 +404,23 @@ module RailsPulse
     end
 
     def validate_thresholds!
-      validate_threshold_hash!(@route_thresholds, "route_thresholds")
+      subject_thresholds(@route_thresholds, "route_thresholds")
       validate_threshold_hash!(@request_thresholds, "request_thresholds")
-      validate_threshold_hash!(@query_thresholds, "query_thresholds")
-      validate_threshold_hash!(@job_thresholds, "job_thresholds")
+      subject_thresholds(@query_thresholds, "query_thresholds")
+      subject_thresholds(@job_thresholds, "job_thresholds")
       validate_threshold_hash!(@exception_thresholds, "exception_thresholds")
+    end
+
+    # :auto (or "auto"), or a hash of positive numbers.
+    def subject_thresholds(value, name)
+      return :auto if value.to_s == "auto"
+
+      unless value.is_a?(Hash)
+        raise ArgumentError, "#{name} must be :auto or a hash of milliseconds, got #{value.inspect}"
+      end
+
+      validate_threshold_hash!(value, name)
+      value
     end
 
     def validate_retention_settings!
@@ -553,10 +564,6 @@ module RailsPulse
 
       unless @job_adapters.is_a?(Hash)
         raise ArgumentError, "job_adapters must be a hash"
-      end
-
-      unless @job_thresholds.is_a?(Hash)
-        raise ArgumentError, "job_thresholds must be a hash"
       end
 
       unless @job_tracking_mode.is_a?(Symbol)

@@ -15,9 +15,9 @@ module RailsPulse
     def initialize(period_type:, period_start:)
       @period_type      = period_type
       @period_start     = period_start
-      @route_thresholds = RailsPulse.configuration.route_thresholds
-      @query_thresholds = RailsPulse.configuration.query_thresholds
-      @job_thresholds   = RailsPulse.configuration.job_thresholds
+      @route_thresholds = RailsPulse::Thresholds.lines(:route)
+      @query_thresholds = RailsPulse::Thresholds.lines(:query)
+      @job_thresholds   = RailsPulse::Thresholds.lines(:job)
     end
 
     def to_insights_data

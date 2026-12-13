@@ -244,7 +244,7 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
   test "show action with duration filter" do
     setup_basic_test_data
 
-    get rails_pulse.route_path(@route), params: { q: { response_time_range: "slow" } }
+    get rails_pulse.route_path(@route), params: { q: { avg_duration: "slow" } }
 
     assert_response :success
     assert_not_nil assigns(:table_data)
@@ -669,57 +669,70 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse.routes_path
 
     assert_response :success
-    # start_duration should be 0 or nil
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
   end
 
   test "index with slow duration filter" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "slow" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 500ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 1, assigns(:time_range)&.min_performance_status
   end
 
   test "index with very_slow duration filter" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "very_slow" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "very_slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 1000ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 2, assigns(:time_range)&.min_performance_status
   end
 
   test "index with critical duration filter" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "critical" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "critical" } }
 
     assert_response :success
-    # start_duration should be set (≥ 3000ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 3, assigns(:time_range)&.min_performance_status
   end
 
   test "index with invalid duration parameter" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "invalid" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "invalid" } }
 
     assert_response :success
-    # Should ignore invalid parameter
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
+  end
+
+  test "a duration filter compares each route with its own lines under auto thresholds" do
+    RailsPulse::Summary.delete_all
+    fast_route = rails_pulse_routes(:api_test)
+    slow_route = rails_pulse_routes(:api_other)
+    [ fast_route, slow_route ].each do |route|
+      route.update_columns(baseline_p95_duration: 100.0, baseline_periods: 5, baseline_sample_count: 500)
+    end
+    day = 2.days.ago.beginning_of_day
+    { fast_route => 90.0, slow_route => 150.0 }.each do |route, avg|
+      RailsPulse::Summary.create!(summarizable: route, period_type: "day", period_start: day,
+                                  period_end: day.end_of_day, count: 10, avg_duration: avg)
+    end
+
+    with_configuration(route_thresholds: :auto) do
+      get rails_pulse.routes_path, params: { q: { avg_duration: "slow" } }
+    end
+
+    assert_response :success
+    assert_equal [ slow_route.id ], assigns(:table_data).map(&:route_id)
   end
 
   test "duration filter passed to chart services" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "slow" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "slow" } }
 
     assert_response :success
     assert_not_nil assigns(:response_time_chart_data)
@@ -730,7 +743,7 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
   test "duration filter passed to table service" do
     setup_basic_test_data
 
-    get rails_pulse.routes_path, params: { q: { response_time_range: "slow" } }
+    get rails_pulse.routes_path, params: { q: { avg_duration: "slow" } }
 
     assert_response :success
     assert_not_nil assigns(:table_data)

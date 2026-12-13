@@ -14,29 +14,15 @@ RailsPulse.configure do |config|
   # ====================================================================================================
   #                                               THRESHOLDS
   # ====================================================================================================
-  # These thresholds are used to determine if a route, request, or query is slow, very slow, or critical.
-  # Values are in milliseconds (ms). Adjust these based on your application's performance requirements.
+  # By default (:auto) each route, query and job is judged against its own normal: slow above
+  # its usual P95 (from config.baseline_window of history), very slow at twice that and
+  # critical at four times. Until it has three days and 100 samples of history it uses fixed defaults.
+  # Set a hash of milliseconds to use the same lines for every route, query or job instead.
+  # config.route_thresholds = :auto   # or { slow: 500, very_slow: 1500, critical: 3000 }
+  # config.query_thresholds = :auto   # or { slow: 100, very_slow: 500, critical: 1000 }
 
-  # Thresholds for an individual route
-  config.route_thresholds = {
-    slow:      500,
-    very_slow: 1500,
-    critical:  3000
-  }
-
-  # Thresholds for an individual request
-  config.request_thresholds = {
-    slow:      700,
-    very_slow: 2000,
-    critical:  4000
-  }
-
-  # Thresholds for an individual database query
-  config.query_thresholds = {
-    slow:      100,
-    very_slow: 500,
-    critical:  1000
-  }
+  # Lines for individual requests when route_thresholds is a hash (milliseconds)
+  # config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
 
   # ====================================================================================================
   #                                        SERVICE LEVEL OBJECTIVES (SLO)
@@ -192,12 +178,8 @@ RailsPulse.configure do |config|
   # Enable or disable background job tracking
   config.track_jobs = false
 
-  # Thresholds for job execution times (in milliseconds)
-  config.job_thresholds = {
-    slow:      5_000,   # 5 seconds
-    very_slow: 30_000,  # 30 seconds
-    critical:  60_000   # 1 minute
-  }
+  # Thresholds for job execution times: :auto, like routes and queries, or milliseconds
+  # config.job_thresholds = :auto   # or { slow: 5_000, very_slow: 30_000, critical: 60_000 }
 
   # Job classes to ignore from tracking (by class name)
   # Examples:

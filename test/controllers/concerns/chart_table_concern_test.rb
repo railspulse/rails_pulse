@@ -47,12 +47,12 @@ class ChartTableConcernTest < ActionController::TestCase
     @controller = TestController.new
   end
 
-  def time_range(window: nil, table_window: nil, start_duration: 0, selected_response_range: :all)
+  def time_range(window: nil, table_window: nil, min_performance_status: nil, selected_response_range: :all)
     RailsPulse::TimeRange::Result.new(
       window: window, table_window: table_window,
       period_type: "day", selected_time_range: "last_24_hours",
       zoom_start: nil, zoom_end: nil,
-      start_duration: start_duration, selected_response_range: selected_response_range
+      min_performance_status: min_performance_status, selected_response_range: selected_response_range
     )
   end
 
@@ -195,11 +195,10 @@ class ChartTableConcernTest < ActionController::TestCase
     assert_kind_of RailsPulse::TimeRange::Result, @controller.instance_variable_get(:@time_range)
   end
 
-  test "setup_page_timings passes default_time_range_key and duration_range_type" do
+  test "setup_page_timings passes default_time_range_key" do
     RailsPulse::TimeRange.expects(:resolve).with(
       params: @controller.params, session: @controller.session,
-      default_key: @controller.send(:default_time_range_key),
-      duration_range_type: @controller.send(:duration_range_type)
+      default_key: @controller.send(:default_time_range_key)
     ).returns(:stub_result)
 
     @controller.send(:setup_page_timings)
@@ -335,20 +334,20 @@ class ChartTableConcernTest < ActionController::TestCase
     assert_equal "RailsPulse::Query", result[:summarizable_type_eq]
   end
 
-  test "build_chart_ransack_params adds avg_duration_gteq when threshold > 0" do
-    @controller.instance_variable_set(:@time_range, time_range(start_duration: 500))
+  test "build_chart_ransack_params adds performance_status_gteq when a line is picked" do
+    @controller.instance_variable_set(:@time_range, time_range(min_performance_status: 1))
 
     result = @controller.send(:build_chart_ransack_params, {})
 
-    assert_equal 500, result[:avg_duration_gteq]
+    assert_equal 1, result[:performance_status_gteq]
   end
 
-  test "build_chart_ransack_params skips duration filter when 0" do
-    @controller.instance_variable_set(:@time_range, time_range(start_duration: 0))
+  test "build_chart_ransack_params skips the duration filter when no line is picked" do
+    @controller.instance_variable_set(:@time_range, time_range(min_performance_status: nil))
 
     result = @controller.send(:build_chart_ransack_params, {})
 
-    refute_includes result.keys, :avg_duration_gteq
+    refute_includes result.keys, :performance_status_gteq
   end
 
   test "build_chart_ransack_params adds resource scope for show action" do
@@ -419,12 +418,12 @@ class ChartTableConcernTest < ActionController::TestCase
     assert_equal 456, result[:route_id_eq]
   end
 
-  test "build_show_table_ransack_params adds duration_gteq when threshold > 0" do
-    @controller.instance_variable_set(:@time_range, time_range(start_duration: 300))
+  test "build_show_table_ransack_params adds performance_status_gteq when a line is picked" do
+    @controller.instance_variable_set(:@time_range, time_range(min_performance_status: 2))
 
     result = @controller.send(:build_show_table_ransack_params, {})
 
-    assert_equal 300, result[:duration_gteq]
+    assert_equal 2, result[:performance_status_gteq]
   end
 
   # build_index_table_ransack_params Tests
@@ -459,18 +458,12 @@ class ChartTableConcernTest < ActionController::TestCase
     assert_equal "RailsPulse::Job", result[:summarizable_type_eq]
   end
 
-  test "build_index_table_ransack_params adds avg_duration_gteq when threshold > 0" do
-    @controller.instance_variable_set(:@time_range, time_range(start_duration: 1000))
+  test "build_index_table_ransack_params adds performance_status_gteq when a line is picked" do
+    @controller.instance_variable_set(:@time_range, time_range(min_performance_status: 3))
 
     result = @controller.send(:build_index_table_ransack_params, {})
 
-    assert_equal 1000, result[:avg_duration_gteq]
-  end
-
-  # Hook Tests
-
-  test "duration_range_type returns :route by default" do
-    assert_equal :route, @controller.send(:duration_range_type)
+    assert_equal 3, result[:performance_status_gteq]
   end
 
   # Helper Method Tests

@@ -104,6 +104,16 @@ class RailsPulse::DetailCaptureTest < ActiveSupport::TestCase
     assert_equal 5, kept(6, operations: [ sql(3.0), sql(100.0) ])
   end
 
+  test "under auto query thresholds a slow query is judged by the default query line" do
+    RailsPulse.configuration.query_thresholds = :auto
+    capture = RailsPulse::DetailCapture.new(per_hour: 60)
+    keep = ->(duration) { capture.keep?(ROUTE, 20.0, 200, operations: [ sql(duration) ], now: HOUR) }
+    5.times { keep.call(1.0) }
+
+    refute keep.call(RailsPulse::Thresholds::DEFAULTS[:query][:slow] - 1)
+    assert keep.call(RailsPulse::Thresholds::DEFAULTS[:query][:slow])
+  end
+
   test "only SQL operations count towards a slow query" do
     kept(5)
 
@@ -111,41 +121,75 @@ class RailsPulse::DetailCaptureTest < ActiveSupport::TestCase
   end
 
   test "a route's baseline P95 decides what is slow once lines are loaded" do
-    route = rails_pulse_routes(:api_users)
-    route.update_columns(baseline_p95_duration: 120.0)
-    @capture.refresh_lines_if_due(now: HOUR)
+    route = trusted_baseline(rails_pulse_routes(:api_users), 120.0)
     key = [ route.controller_action, route.path ]
-    kept(5, route: key)
 
-    assert_equal 0, kept(1, route: key, duration: 119.0)
-    assert_equal 5, kept(6, route: key, duration: 120.0)
-    assert_equal 0, kept(1, route: key, duration: 479.0)
-    assert_equal 1, kept(1, route: key, duration: 480.0), "four times the baseline is critical"
+    with_configuration(route_thresholds: :auto) do
+      @capture.refresh_lines_if_due(now: HOUR)
+      kept(5, route: key)
+
+      assert_equal 0, kept(1, route: key, duration: 119.0)
+      assert_equal 5, kept(6, route: key, duration: 120.0)
+      assert_equal 0, kept(1, route: key, duration: 479.0)
+      assert_equal 1, kept(1, route: key, duration: 480.0), "four times the baseline is critical"
+    end
   end
 
   test "lines reload only after the refresh interval" do
     route = rails_pulse_routes(:api_users)
     key = [ route.controller_action, route.path ]
-    @capture.refresh_lines_if_due(now: HOUR)
-    route.update_columns(baseline_p95_duration: 120.0)
 
-    @capture.refresh_lines_if_due(now: HOUR + 9.minutes)
+    with_configuration(route_thresholds: :auto) do
+      @capture.refresh_lines_if_due(now: HOUR)
+      trusted_baseline(route, 120.0)
 
-    assert_nil @capture.line_for(key)
+      @capture.refresh_lines_if_due(now: HOUR + 9.minutes)
 
-    @capture.refresh_lines_if_due(now: HOUR + 10.minutes)
+      assert_nil @capture.line_for(key)
 
-    assert_in_delta 120.0, @capture.line_for(key)[:slow]
+      @capture.refresh_lines_if_due(now: HOUR + 10.minutes)
+
+      assert_in_delta 120.0, @capture.line_for(key)[:slow]
+    end
+  end
+
+  test "a route without enough history uses the default lines under auto" do
+    route = rails_pulse_routes(:api_users)
+    route.update_columns(baseline_p95_duration: 120.0, baseline_periods: 1, baseline_sample_count: 500)
+    key = [ route.controller_action, route.path ]
+
+    with_configuration(route_thresholds: :auto) do
+      @capture.refresh_lines_if_due(now: HOUR)
+
+      assert_nil @capture.line_for(key)
+      kept(5, route: key)
+
+      assert_equal 0, kept(1, route: key, duration: 499.0)
+      assert_equal 1, kept(1, route: key, duration: 500.0)
+    end
+  end
+
+  test "fixed route thresholds ignore baselines" do
+    route = trusted_baseline(rails_pulse_routes(:api_users), 120.0)
+
+    with_configuration(route_thresholds: { slow: 500, very_slow: 1500, critical: 3000 }) do
+      @capture.refresh_lines_if_due(now: HOUR)
+
+      assert_nil @capture.line_for([ route.controller_action, route.path ])
+    end
   end
 
   # Edge Cases
 
   test "a route with no controller action is keyed by its path" do
-    route = rails_pulse_routes(:api_users)
-    route.update_columns(controller_action: nil, baseline_p95_duration: 300.0)
-    @capture.refresh_lines_if_due(now: HOUR)
+    route = trusted_baseline(rails_pulse_routes(:api_users), 300.0)
+    route.update_columns(controller_action: nil)
 
-    assert_in_delta 300.0, @capture.line_for([ nil, route.path ])[:slow]
+    with_configuration(route_thresholds: :auto) do
+      @capture.refresh_lines_if_due(now: HOUR)
+
+      assert_in_delta 300.0, @capture.line_for([ nil, route.path ])[:slow]
+    end
   end
 
   test "per_hour under six still keeps at least one request a slot" do
@@ -164,5 +208,12 @@ class RailsPulse::DetailCaptureTest < ActiveSupport::TestCase
     assert_same RailsPulse::DetailCapture.current, RailsPulse::DetailCapture.current
   ensure
     RailsPulse.configuration.full_details_per_hour = original
+  end
+
+  private
+
+  def trusted_baseline(route, p95)
+    route.update_columns(baseline_p95_duration: p95, baseline_periods: 5, baseline_sample_count: 500)
+    route
   end
 end

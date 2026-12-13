@@ -171,25 +171,7 @@ module RailsPulse
     end
 
     def status_indicator_sql
-      # Same logic as in the Request model's ransacker
-      # Use sanitize_sql_array to safely parameterize threshold values
-      config = RailsPulse.configuration rescue nil
-      thresholds = config&.request_thresholds || { slow: 500, very_slow: 1000, critical: 2000 }
-      slow = thresholds[:slow] || 500
-      very_slow = thresholds[:very_slow] || 1000
-      critical = thresholds[:critical] || 2000
-
-      ActiveRecord::Base.sanitize_sql_array([
-        "CASE
-          WHEN rails_pulse_requests.duration < ? THEN 0
-          WHEN rails_pulse_requests.duration < ? THEN 1
-          WHEN rails_pulse_requests.duration < ? THEN 2
-          ELSE 3
-        END",
-        slow,
-        very_slow,
-        critical
-      ])
+      RailsPulse::Thresholds.request_status_sql("rails_pulse_requests.duration", "rails_pulse_requests.route_id")
     end
   end
 end

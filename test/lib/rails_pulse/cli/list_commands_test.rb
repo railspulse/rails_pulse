@@ -419,11 +419,7 @@ module RailsPulse
           "critical" => [ { "type" => "route", "id" => 7, "name" => "GET /checkout", "severity" => "critical", "reason" => "3200ms P95 · exceeds 3000ms threshold" } ],
           "warning" => [],
           "total" => 1
-        },
-        "threshold_recommendations" => [
-          { "title" => "Route slow threshold may be too low", "detail" => "4 of 5 sampled routes exceeded the 500ms slow threshold.",
-            "config_snippet" => "config.route_thresholds = { slow: 750, very_slow: 1500, critical: 3000 }" }
-        ]
+        }
       }.freeze
 
       def run_insights(options = {})
@@ -431,7 +427,7 @@ module RailsPulse
         capture_io { cmd.show }
       end
 
-      test "insights show prints the period, what needs attention and recommendations" do
+      test "insights show prints the period and what needs attention" do
         stub_list(INSIGHTS_RESPONSE)
         out, _err = run_insights
 
@@ -439,7 +435,7 @@ module RailsPulse
         assert_equal({ "period" => "week" }, captured_params)
         assert_match(/Week from 2026-06-08T00:00:00Z/, out)
         assert_match(/CRITICAL\s+route\s+GET \/checkout/, out)
-        assert_includes out, "config.route_thresholds = { slow: 750, very_slow: 1500, critical: 3000 }"
+        assert_not_includes out, "recommendation"
       end
 
       test "insights show passes period and at" do
@@ -452,14 +448,12 @@ module RailsPulse
       test "insights show says when the period is unsummarized and nothing is listed" do
         stub_list(INSIGHTS_RESPONSE.merge(
           "period" => INSIGHTS_RESPONSE["period"].merge("summarized" => false),
-          "needs_attention" => { "critical" => [], "warning" => [], "total" => 0 },
-          "threshold_recommendations" => []
+          "needs_attention" => { "critical" => [], "warning" => [], "total" => 0 }
         ))
         out, _err = run_insights
 
         assert_includes out, "not fully summarized yet"
         assert_includes out, "nothing past its thresholds"
-        assert_includes out, "none — the thresholds fit this period"
       end
 
       test "insights show --json prints the response" do

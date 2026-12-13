@@ -26,7 +26,7 @@
             data-rails-pulse--chart-switcher-target="chartTypeInput"
           >
           <%= form.select :avg_duration,
-            duration_options(:route),
+            duration_options(:route, subject: @route),
             { selected: @time_range&.selected_response_range },
             { class: "input" }
           %>

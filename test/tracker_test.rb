@@ -31,9 +31,9 @@ class RailsPulse::TrackerTest < ActiveSupport::TestCase
 
   test "refresh_capture_lines_if_due loads each route's lines from its baseline" do
     route = rails_pulse_routes(:api_users)
-    route.update_columns(baseline_p95_duration: 240.0)
+    route.update_columns(baseline_p95_duration: 240.0, baseline_periods: 5, baseline_sample_count: 500)
 
-    with_configuration(store_full_details: :auto) { RailsPulse::Tracker.refresh_capture_lines_if_due }
+    with_configuration(store_full_details: :auto, route_thresholds: :auto) { RailsPulse::Tracker.refresh_capture_lines_if_due }
 
     assert_in_delta 240.0, RailsPulse::DetailCapture.current.line_for([ route.controller_action, route.path ])[:slow]
   end
@@ -56,9 +56,9 @@ class RailsPulse::TrackerTest < ActiveSupport::TestCase
 
   test "inline tracking loads capture lines when they are due" do
     route = rails_pulse_routes(:api_users)
-    route.update_columns(baseline_p95_duration: 90.0)
+    route.update_columns(baseline_p95_duration: 90.0, baseline_periods: 5, baseline_sample_count: 500)
 
-    with_configuration(store_full_details: :auto, async: false) { RailsPulse::Tracker.track_request(@tracking_data) }
+    with_configuration(store_full_details: :auto, route_thresholds: :auto, async: false) { RailsPulse::Tracker.track_request(@tracking_data) }
 
     assert_in_delta 90.0, RailsPulse::DetailCapture.current.line_for([ route.controller_action, route.path ])[:slow]
   end

@@ -1,12 +1,11 @@
 module RailsPulse
   module Charts
     class Base
-      def initialize(ransack_query:, period_type: nil, subject: nil, window: nil, start_duration: nil, disabled_tags: [], show_non_tagged: true)
+      def initialize(ransack_query:, period_type: nil, subject: nil, window: nil, disabled_tags: [], show_non_tagged: true)
         @ransack_query = ransack_query
         @period_type = period_type
         @subject = subject
         @window = window
-        @start_duration = start_duration
         @disabled_tags = disabled_tags
         @show_non_tagged = show_non_tagged
       end

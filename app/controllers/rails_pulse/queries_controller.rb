@@ -109,8 +109,6 @@ module RailsPulse
       show_action? ? "period_start desc" : "total_time_sort desc"
     end
 
-    def duration_range_type = :query
-
     # Query-text filters (normalized_sql_cont, _eq, ...) read rails_pulse_queries,
     # which only the index table joins. The charts and the show page's table
     # query bare summaries, so they drop them.
