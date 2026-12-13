@@ -444,18 +444,12 @@ RailsPulse.configure do |config|
   # Time-based retention - delete records older than this period
   config.full_retention_period = 30.days
 
-  # Which requests are stored in full, with every query and render. :all
-  # stores every request. At high traffic (millions of requests a day), name
-  # a threshold instead: a request is then stored in full only when it is at
-  # or above that request threshold, runs a query at or above that query
-  # threshold, errors, or falls in the random sample_rate_below (default 1%).
-  # Everything else is folded into compact per-route and per-query
-  # aggregates, so dashboard counts, error rates and percentiles still cover
-  # ALL traffic; the requests list then shows the stored requests only.
-  #
-  #   config.store_full_details = { above_threshold: :slow }
-  #   config.store_full_details = { above_threshold: :critical, sample_rate_below: 0.001 }
-  config.store_full_details = :all
+  # Which requests are stored in full, with every query and render. :auto
+  # (the default outside development) keeps up to full_details_per_hour
+  # requests per route an hour, errors and slow ones first; the rest are
+  # counted in every chart and total but not stored. :all stores every request.
+  # config.store_full_details = :auto
+  # config.full_details_per_hour = 60
 
   # How long rows in rails_pulse_events are kept. The background writer's
   # heartbeats are pruned after a day regardless.

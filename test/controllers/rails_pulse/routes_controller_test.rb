@@ -109,18 +109,13 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:table_data)
   end
 
-  test "show action gives the share of the route's requests captured, without warning" do
+  test "show action says the request list holds only the requests kept in full under :auto" do
     setup_basic_test_data
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).with(@route).returns(stub(share_label: "90%", high?: true))
 
-    get rails_pulse.route_path(@route)
+    with_configuration(store_full_details: :auto) { get rails_pulse.route_path(@route) }
 
     assert_response :success
-    assert_includes response.body, "Captured in the last day: 90% of this route&#39;s requests."
-    assert_not_includes response.body, "That&#39;s over a quarter of them"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
+    assert_includes response.body, "This list shows only the requests kept in full"
   end
 
   test "show action assigns all required instance variables" do

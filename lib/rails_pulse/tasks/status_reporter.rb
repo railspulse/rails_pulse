@@ -200,42 +200,30 @@ module RailsPulse
         return if dropped.zero?
 
         action "The writer dropped #{dropped} request(s) in the last hour. Raise config.async_queue_size or check database latency."
-        if config.detail_capture_settings.nil?
-          suggest "At sustained high traffic, config.store_full_details = { above_threshold: :slow } stores only slow requests, " \
-                  "requests with a slow query, errors and a sample in full while dashboards still count all traffic, " \
-                  "taking most of the load off the writer."
+        unless config.sampled_detail?
+          suggest "At sustained high traffic, config.store_full_details = :auto keeps up to #{config.full_details_per_hour} " \
+                  "requests per route an hour in full, errors and slow ones first, " \
+                  "while dashboards still count all traffic, taking most of the load off the writer."
         end
       rescue StandardError => e
         output.puts "Writer:     could not check (#{e.class}: #{e.message})"
       end
 
-      # A fixed threshold drifts out of date as the app's response times and
-      # traffic change; the share kept is how a host notices.
+      # What detail capture keeps and the most it can store, so a host can
+      # see storage is bounded however traffic grows.
       def print_detail_capture
-        settings = config.detail_capture_settings
-        return unless settings
+        return unless config.sampled_detail?
 
-        rate = RailsPulse::DetailCaptureRate.for
-        if rate.nil?
-          output.puts "Details:    no rate yet (it needs an hour SummaryJob has summarized with at least one folded request)"
-          return
-        end
-
-        output.puts "Details:    stored #{rate.share_label} of #{delimited(rate.total)} requests in full in the last day " \
-                    "(#{settings.description}; the rest were folded)"
-        return unless rate.high?
-
-        routes = RailsPulse::DetailCaptureRate.top_kept_routes_label
-        suggest "Full details were stored for #{rate.share_label} of requests in the last day, so little storage is saved. " \
-                "To store less, #{RailsPulse::DetailCaptureRate.retune_advice(settings)} in config/initializers/rails_pulse.rb." +
-                (routes ? " Routes keeping the most: #{routes}." : "")
+        routes = RailsPulse::Route.count
+        ceiling = routes * 24 * config.full_details_per_hour
+        output.puts "Details:    keeping #{config.full_details_description}; at most #{delimited(ceiling)} a day " \
+                    "per process across #{delimited(routes)} route(s), plus errors"
       rescue StandardError => e
         output.puts "Details:    could not check (#{e.class}: #{e.message})"
       end
 
       def detail_capture_label
-        settings = config.detail_capture_settings
-        settings ? "{ above_threshold: #{settings.threshold.inspect} } (#{settings.description})" : ":all"
+        config.sampled_detail? ? ":auto (#{config.full_details_per_hour} per route an hour)" : ":all"
       end
 
       def print_summaries

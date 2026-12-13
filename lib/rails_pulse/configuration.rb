@@ -152,39 +152,48 @@ module RailsPulse
                 :exception_thresholds,
                 :max_table_records,
                 :regression_thresholds,
-                :store_full_details
+                :store_full_details,
+                :full_details_per_hour
 
-    # What store_full_details keeps, resolved from the named thresholds, for
-    # the middleware to read on every request; nil while it is :all.
-    attr_reader :detail_capture_settings
+    STORE_FULL_DETAILS_MODES = %i[auto all].freeze
 
-    # Errors are always kept, so they are not a field. threshold is the
-    # store_full_details[:above_threshold] key the durations were read from.
-    DetailCaptureSettings = Struct.new(:threshold, :requests_slower_than, :queries_slower_than, :sample_rate) do
-      # "above :slow (requests over 700ms, queries over 100ms), 1% sample, errors"
-      def description
-        parts = [ "above #{threshold.inspect} (requests over #{requests_slower_than.round}ms, queries over #{queries_slower_than.round}ms)" ]
-        parts << "#{sample_percent} sample" if sample_rate.positive?
-        parts << "errors"
-        parts.join(", ")
+    # :auto keeps up to full_details_per_hour requests per route an hour in
+    # full, errors and slow ones first (RailsPulse::DetailCapture); :all keeps
+    # every request. Decision 0022.
+    def store_full_details=(value)
+      mode = value.is_a?(String) ? value.to_sym : value
+      if value.is_a?(Hash)
+        raise ArgumentError, "store_full_details no longer takes a threshold hash: set config.store_full_details = :auto, " \
+                             "which keeps up to config.full_details_per_hour requests per route an hour in full, " \
+                             "errors and slow ones first"
+      end
+      unless STORE_FULL_DETAILS_MODES.include?(mode)
+        raise ArgumentError, "store_full_details must be :auto or :all, got #{value.inspect}"
       end
 
-      # "1%", "0.5%"
-      def sample_percent
-        "#{(sample_rate * 100).round(2).to_s.delete_suffix('.0')}%"
-      end
+      @store_full_details = mode
     end
 
-    STORE_FULL_DETAILS_KEYS = %i[above_threshold sample_rate_below].freeze
-    DEFAULT_FULL_DETAILS_SAMPLE_RATE = 0.01
+    def full_details_per_hour=(value)
+      unless value.is_a?(Integer) && value.positive?
+        raise ArgumentError, "full_details_per_hour must be a positive whole number, got #{value.inspect}"
+      end
 
-    # Resolved on assignment, and again whenever a threshold changes, so the
-    # settings are ready the moment the initializer line runs, whichever
-    # order it sets them in. A threshold key the thresholds don't define
-    # (yet) is only an error once the configure block has finished.
-    def store_full_details=(value)
-      @store_full_details = value
-      validate_detail_capture_settings!
+      @full_details_per_hour = value
+    end
+
+    # True when the requests table holds only the requests kept in full, so
+    # pages and the API that read it say their lists are a sample.
+    def sampled_detail?
+      @store_full_details == :auto
+    end
+
+    # "up to 60 requests per route an hour, errors and slow ones first", or
+    # "every request" under :all, for the status task and the storage page.
+    def full_details_description
+      return "every request" unless sampled_detail?
+
+      "up to #{@full_details_per_hour} requests per route an hour, errors and slow ones first"
     end
 
     def initialize
@@ -305,9 +314,10 @@ module RailsPulse
         min_baseline_periods: 3
       }
 
-      # Off by default: every request is persisted in full. See decision 0022.
-      @store_full_details = :all
-      @detail_capture_settings = nil
+      # Development keeps every request, since a developer clicking around
+      # expects to open each one. Decision 0022.
+      @store_full_details = Rails.env.development? ? :all : :auto
+      @full_details_per_hour = 60
 
       # Validate defaults eagerly so that a misconfigured initializer raises at
       # boot time rather than at the first request. Auth settings are not
@@ -326,13 +336,11 @@ module RailsPulse
     def request_thresholds=(value)
       validate_threshold_hash!(value, "request_thresholds")
       @request_thresholds = value
-      validate_detail_capture_settings!
     end
 
     def query_thresholds=(value)
       validate_threshold_hash!(value, "query_thresholds")
       @query_thresholds = value
-      validate_detail_capture_settings!
     end
 
     def job_thresholds=(value)
@@ -379,7 +387,6 @@ module RailsPulse
       validate_query_service_level_objectives_settings!
       validate_comparison_settings!
       validate_schema_check_settings!
-      validate_detail_capture_settings!(require_threshold: true)
       @cloud.validate!
     end
 
@@ -458,54 +465,6 @@ module RailsPulse
           "regression_thresholds[:ratio] must be greater than 1 — it is a multiple of the baseline, " \
           "got #{@regression_thresholds[:ratio].inspect}"
       end
-    end
-
-    # store_full_details[:above_threshold] names a threshold key: requests and queries
-    # at or above it, errors, and a random sample keep full detail. Naming a
-    # level the dashboard flags means everything it flags at that level has
-    # detail behind it, and p95/p99 usually land among the requests kept in
-    # full. Decision 0022.
-    def validate_detail_capture_settings!(require_threshold: false)
-      if @store_full_details == :all
-        @detail_capture_settings = nil
-        return
-      end
-
-      unless @store_full_details.is_a?(Hash)
-        raise ArgumentError, "store_full_details must be :all or a hash like { above_threshold: :slow }, got #{@store_full_details.inspect}"
-      end
-
-      options = @store_full_details.transform_keys(&:to_sym)
-      unknown = options.keys - STORE_FULL_DETAILS_KEYS
-      if unknown.any?
-        raise ArgumentError, "store_full_details has unknown keys #{unknown.inspect} (allowed: #{STORE_FULL_DETAILS_KEYS.inspect})"
-      end
-
-      above = options[:above_threshold]
-      above = above.to_sym if above.is_a?(String)
-      unless above.is_a?(Symbol)
-        raise ArgumentError, "store_full_details[:above_threshold] must be a key from request_thresholds and query_thresholds, " \
-                             "such as :slow, got #{above.inspect}"
-      end
-
-      sample_rate = options.fetch(:sample_rate_below, DEFAULT_FULL_DETAILS_SAMPLE_RATE)
-      unless sample_rate.is_a?(Numeric) && sample_rate >= 0 && sample_rate <= 1
-        raise ArgumentError, "store_full_details[:sample_rate_below] must be a number between 0 and 1, got #{sample_rate.inspect}"
-      end
-
-      { "request_thresholds" => @request_thresholds, "query_thresholds" => @query_thresholds }.each do |name, thresholds|
-        next if thresholds.key?(above)
-
-        @detail_capture_settings = nil
-        return unless require_threshold
-
-        raise ArgumentError, "store_full_details[:above_threshold] is #{above.inspect}, but #{name} has no #{above.inspect} " \
-                             "(it has #{thresholds.keys.map(&:inspect).join(', ')})"
-      end
-
-      @detail_capture_settings = DetailCaptureSettings.new(
-        above, @request_thresholds[above].to_f, @query_thresholds[above].to_f, sample_rate.to_f
-      ).freeze
     end
 
     def validate_patterns!

@@ -138,12 +138,8 @@ module RailsPulse
         end
       end
 
-      # rate is nil while detail capture is off or its rate is not known yet
       def detail_capture
-        @detail_capture ||= begin
-          settings = @config.detail_capture_settings
-          { enabled: settings.present?, settings_label: settings&.description, rate: settings && @pressure.detail_capture_rate }
-        end
+        @detail_capture ||= { enabled: @config.sampled_detail?, settings_label: @config.full_details_description }
       end
 
       def database

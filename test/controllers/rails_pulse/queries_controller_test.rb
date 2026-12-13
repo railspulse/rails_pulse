@@ -697,39 +697,23 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:table_data)
   end
 
-  test "show action explains that the operation sections are captured-only when detail capture is on" do
+  test "show action explains that the operation sections come only from kept requests under :auto" do
     setup_basic_test_data
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
 
-    get rails_pulse_engine.query_path(@query1)
+    with_configuration(store_full_details: :auto) { get rails_pulse_engine.query_path(@query1) }
 
     assert_response :success
-    assert_includes response.body, "Diagnostics, locations and raw data come only from captured requests"
-    assert_not_includes response.body, "This list shows only captured requests"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
+    assert_includes response.body, "Diagnostics, locations and raw data come only from the requests kept in full"
+    assert_not_includes response.body, "This list shows only the requests kept in full"
   end
 
-  test "show action gives the share of the query's executions captured" do
-    setup_basic_test_data
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).with(@query1).returns(stub(share_label: "under 0.1%", high?: false))
-
-    get rails_pulse_engine.query_path(@query1)
-
-    assert_response :success
-    assert_includes response.body, "Captured in the last day: under 0.1% of this query&#39;s executions."
-  ensure
-    RailsPulse.configuration.store_full_details = :all
-  end
-
-  test "show action has no detail capture info when detail capture is off" do
+  test "show action has no detail capture info under :all" do
     setup_basic_test_data
 
-    get rails_pulse_engine.query_path(@query1)
+    with_configuration(store_full_details: :all) { get rails_pulse_engine.query_path(@query1) }
 
     assert_response :success
-    assert_not_includes response.body, "come only from captured requests"
+    assert_not_includes response.body, "come only from the requests kept in full"
   end
 
   test "show action assigns all required instance variables" do

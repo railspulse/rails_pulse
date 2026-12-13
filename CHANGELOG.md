@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `config.store_full_details` now defaults to `:auto` outside development: each route keeps up to `config.full_details_per_hour` (60) requests an hour in full, errors and slow ones first, so stored detail stays flat as traffic grows while every chart and total still counts all traffic. Set `:all` to keep every request (#385).
+- `config.store_full_details` no longer takes the pre-release `{ above_threshold:, sample_rate_below: }` hash; setting one raises at boot with a pointer to `:auto`. The capture-rate warnings that tuned it are gone (#385).
 - Daily, weekly and monthly P50 to P99 on the dashboard now describe the whole period's distribution, to within about 5%, instead of averaging each hour's percentile. Periods summarized before upgrading keep their averaged values.
 - The Requests list now follows the time range selected in the header, like every other list, instead of always showing the most recent requests.
 - Navigation moves from the top bar into a left sidebar that can be collapsed to icons; the collapsed state is remembered per browser and restored without a flash on load.

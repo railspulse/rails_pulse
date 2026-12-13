@@ -82,14 +82,14 @@ module RailsPulse
       end
 
       # With store_full_details at :all the payload has no :detail key at all.
-      # Otherwise a request at or above the named request threshold, one that
-      # ran a query at or above the named query threshold, an error, or a
-      # sampled request gets the full payload (plus detail: true); every other
+      # Under :auto, DetailCapture decides from the route's budget and lines,
+      # and the request's query durations:
+      # a kept request gets the full payload (plus detail: true); every other
       # request is slimmed here, on the request thread, to what the writer's
       # rollups need: the route identity, duration, status, and its SQL
       # operations reduced to statement and duration. Decision 0022.
       def build_tracking_data(req, path_params, controller_action, duration, status, occurred_at, headers, response, operations)
-        settings = RailsPulse.configuration.detail_capture_settings
+        sampled = RailsPulse.configuration.sampled_detail?
         base = {
           method: req.request_method,
           path: RailsPulse::RoutePathNormalizer.normalize(req.path, path_params),
@@ -99,26 +99,18 @@ module RailsPulse
           occurred_at: occurred_at
         }
 
-        if settings.nil? || capture_detail?(settings, duration, status, operations)
+        if !sampled || RailsPulse::DetailCapture.current.keep?([ controller_action, base[:path] ], duration, status, operations: operations)
           full = base.merge(
             is_error: status.to_i >= 500,
             request_uuid: req.uuid,
             response_size_bytes: response_size_bytes(headers, response),
             operations: operations.map(&:dup)
           )
-          full[:detail] = true if settings
+          full[:detail] = true if sampled
           return full
         end
 
         base.merge(detail: false, operations: slim_sql_operations(operations))
-      end
-
-      def capture_detail?(settings, duration, status, operations)
-        return true if status.to_i >= 500
-        return true if duration >= settings.requests_slower_than
-        return true if operations.any? { |op| op[:operation_type] == "sql" && op[:duration].to_f >= settings.queries_slower_than }
-
-        settings.sample_rate > 0 && Kernel.rand < settings.sample_rate
       end
 
       # Only SQL operations feed aggregates (per-query rollups); everything

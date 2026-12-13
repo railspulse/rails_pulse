@@ -156,6 +156,7 @@ module RailsPulse
           end
           heartbeat_if_due
           Tracker.flush_rollups_if_due
+          Tracker.refresh_capture_lines_if_due
         end
       rescue => e
         # perform_tracking_batch rescues its own errors, so this is a bug in the
@@ -239,6 +240,15 @@ module RailsPulse
 
       def flush_rollups_if_due
         flush_rollups! if @rollups&.flush_due?
+      end
+
+      # Reload each route's detail capture lines from its baseline when they
+      # are due, on the writer's connection so the request thread never
+      # queries for them. A failure is logged; the old lines stay in use.
+      def refresh_capture_lines_if_due
+        return unless capture_lines_due?
+
+        with_writer_connection { refresh_capture_lines }
       end
 
       # Upsert every dirty rollup bucket's cumulative totals. Errors are
@@ -432,24 +442,40 @@ module RailsPulse
         RailsPulse::WriterHeartbeat.prune!
       end
 
+      # No writer loop runs on the inline path, so the interval checks
+      # happen here, paid by whichever request crosses them.
       def perform_tracking(data)
-        if data[:detail] == false
-          with_writer_connection { fold_rollup(data) }
-          # No writer loop runs on the inline path, so the interval check
-          # happens here, paid by whichever request crosses it.
-          flush_rollups_if_due
-          return nil
-        end
+        folded = data[:detail] == false
+        result = with_writer_connection do
+          refresh_capture_lines if capture_lines_due?
+          if folded
+            fold_rollup(data)
+            next
+          end
 
-        with_writer_connection do
           request = persist_request(data)
           rows = operation_rows(request, data[:operations])
           RailsPulse::Operation.persist_bulk(rows, {}) unless rows.empty?
           request
         end
+        flush_rollups_if_due if folded
+        result
       rescue => e
         log_error(e)
         nil
+      end
+
+      def capture_lines_due?
+        RailsPulse.configuration.sampled_detail? && RailsPulse::DetailCapture.current.refresh_due?
+      end
+
+      # On a connection the caller holds. A failure is logged and the old
+      # lines stay in use: capture falls back to request_thresholds for any
+      # route it has no line for.
+      def refresh_capture_lines
+        RailsPulse::DetailCapture.current.refresh_lines_if_due
+      rescue => e
+        log_error(e)
       end
 
       def with_writer_connection

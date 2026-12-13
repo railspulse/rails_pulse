@@ -8,13 +8,10 @@ class RailsPulse::Middleware::DetailCaptureEndToEndTest < ActionDispatch::Integr
 
   setup do
     config = RailsPulse.configuration
-    @original_settings = %i[store_full_details request_thresholds query_thresholds].index_with { |key| config.public_send(key) }
+    @original_settings = %i[store_full_details full_details_per_hour].index_with { |key| config.public_send(key) }
     RailsPulse::SchemaCheck.reset!
     RailsPulse::Tracker.reset_rollups!
-    # Nothing is slow enough to keep on its own; the sample roll decides.
-    config.request_thresholds = config.request_thresholds.merge(slow: 60_000)
-    config.query_thresholds = config.query_thresholds.merge(slow: 60_000)
-    config.store_full_details = { above_threshold: :slow, sample_rate_below: 0.5 }
+    config.store_full_details = :auto
     travel_to HOUR + 20.minutes
   end
 
@@ -23,9 +20,25 @@ class RailsPulse::Middleware::DetailCaptureEndToEndTest < ActionDispatch::Integr
     @original_settings.each { |key, value| RailsPulse.configuration.public_send("#{key}=", value) }
     RailsPulse::Tracker.reset_rollups!
     RailsPulse::SchemaCheck.reset!
+    RailsPulse::DetailCapture.reset!
   end
 
   # Capture Tests
+
+  test "a route keeps requests in full until its budget for the slot is spent, then folds them" do
+    # Six an hour is one per ten-minute slot.
+    RailsPulse.configuration.full_details_per_hour = 6
+    RailsPulse::DetailCapture.reset!
+
+    assert_difference "RailsPulse::Request.count", 1 do
+      3.times { request_path("/fast") }
+    end
+    RailsPulse::Tracker.flush!
+
+    route = RailsPulse::Route.find_by!(controller_action: "home#fast")
+
+    assert_equal 2, RailsPulse::Rollup.find_by!(rollupable: route, period_start: HOUR).count
+  end
 
   test "unsampled requests fold into rollups and sampled ones are kept in full" do
     assert_difference "RailsPulse::Request.count", 1 do
@@ -134,12 +147,12 @@ class RailsPulse::Middleware::DetailCaptureEndToEndTest < ActionDispatch::Integr
     get rails_pulse.route_path(route)
 
     assert_response :success
-    assert_includes response.body, "This list shows only captured requests"
+    assert_includes response.body, "This list shows only the requests kept in full"
 
     get rails_pulse.query_path(query)
 
     assert_response :success
-    assert_includes response.body, "Diagnostics, locations and raw data come only from captured requests"
+    assert_includes response.body, "Diagnostics, locations and raw data come only from the requests kept in full"
   end
 
   # Edge Cases
@@ -167,20 +180,20 @@ class RailsPulse::Middleware::DetailCaptureEndToEndTest < ActionDispatch::Integr
 
   private
 
-  # The middleware rolls Kernel.rand against sample_rate (0.5 here): a roll
-  # above it folds the request, a roll below keeps it.
+  # DetailCapture's budget is fixed here so each request's fate is the
+  # test's choice; the budget itself has its own tests.
   def folded_get(path, times: 1)
-    Kernel.stubs(:rand).returns(0.99)
+    RailsPulse::DetailCapture.any_instance.stubs(:keep?).returns(false)
     times.times { request_path(path) }
   ensure
-    Kernel.unstub(:rand)
+    RailsPulse::DetailCapture.any_instance.unstub(:keep?)
   end
 
   def kept_get(path)
-    Kernel.stubs(:rand).returns(0.0)
+    RailsPulse::DetailCapture.any_instance.stubs(:keep?).returns(true)
     request_path(path)
   ensure
-    Kernel.unstub(:rand)
+    RailsPulse::DetailCapture.any_instance.unstub(:keep?)
   end
 
   # Integration tests share one connection across requests, so without this

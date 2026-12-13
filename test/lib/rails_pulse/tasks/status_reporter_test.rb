@@ -65,6 +65,16 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Action needed:.*dropped 7 request\(s\) in the last hour. Raise config.async_queue_size/m, @output.string)
   end
 
+  test "dropped requests under :all suggest :auto to take load off the writer" do
+    travel_to_heartbeat_fixtures
+    assume_clean_install
+    rails_pulse_events(:web_two_latest).update!(value: 7)
+
+    with_config(store_full_details: :all) { report }
+
+    assert_match(/Suggestions:.*config.store_full_details = :auto keeps up to 60 requests per route an hour/m, @output.string)
+  end
+
   test "schema drift is reported with the upgrade commands and fails the report" do
     assume_clean_install
     RailsPulse::SchemaCheck.stubs(:expected_schema).returns("rails_pulse_routes" => %w[http_methods ghost])
@@ -270,7 +280,7 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Jobs:       tracked, \d+ job class\(es\) recorded/, @output.string)
   end
 
-  test "detail capture off prints no capture rate" do
+  test "detail capture under :all prints no Details line" do
     assume_clean_install
 
     with_config(store_full_details: :all) { report }
@@ -278,34 +288,14 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_not_includes @output.string, "Details:"
   end
 
-  test "detail capture with nothing folded yet has no rate" do
+  test "detail capture under :auto says what it keeps and the most it can store a day" do
     assume_clean_install
-    RailsPulse::Rollup.delete_all
+    routes = RailsPulse::Route.count
 
-    with_config(store_full_details: { above_threshold: :slow }) { report }
+    with_config(store_full_details: :auto, full_details_per_hour: 10) { assert report }
 
-    assert_includes @output.string, "Details:    no rate yet"
-  end
-
-  test "detail capture reports the share of the last day it kept" do
-    assume_clean_install
-    capture_hour(total: 2000, folded: 1900)
-
-    with_config(store_full_details: { above_threshold: :slow }) { assert report }
-
-    assert_includes @output.string, "Details:    stored 5% of 2,000 requests in full in the last day"
-    assert_not_includes @output.string, "saves little storage"
-  end
-
-  test "detail capture keeping over a quarter of requests is a suggestion naming the settings and routes" do
-    assume_clean_install
-    route = rails_pulse_routes(:api_users)
-    capture_hour(total: 1000, folded: 400, route: route)
-
-    with_config(store_full_details: { above_threshold: :slow, sample_rate_below: 0.05 }) { assert report }
-
-    assert_includes @output.string, "Details:    stored 60% of 1,000 requests in full"
-    assert_match(/Suggestions:.*Full details were stored for 60% of requests in the last day, so little storage is saved. To store less, raise request_thresholds\[:slow\] \(700ms now\) or query_thresholds\[:slow\] \(100ms now\), set store_full_details\[:above_threshold\] to a higher threshold, or lower store_full_details\[:sample_rate_below\] \(5% now\).*Routes keeping the most: \/api\/users \(600 of 1,000\)/m, @output.string)
+    assert_includes @output.string, "Details:    keeping up to 10 requests per route an hour, errors and slow ones first; " \
+                                    "at most #{(routes * 240).to_fs(:delimited)} a day per process across #{routes} route(s), plus errors"
   end
 
   test "suggestions follow the OK line and do not fail the report" do
@@ -498,16 +488,6 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
 
   # One summarized hour in which detail capture folded `folded` of `total`
   # requests, all on `route`
-  def capture_hour(total:, folded:, route: rails_pulse_routes(:api_users))
-    start = 1.hour.ago.beginning_of_hour
-    RailsPulse::Summary.where(period_type: "hour", period_start: start).delete_all
-    RailsPulse::Rollup.delete_all
-    [ { summarizable_type: "RailsPulse::Request", summarizable_id: 0 }, { summarizable: route } ].each do |subject|
-      RailsPulse::Summary.create!(**subject, period_type: "hour", period_start: start, period_end: start.end_of_hour, count: total)
-    end
-    RailsPulse::Rollup.create!(rollupable: route, period_start: start, writer_id: "web-1", count: folded)
-  end
-
   def cleanup_run(at, deleted: 0, failed_stages: [])
     RailsPulse::CleanupRun.events.delete_all
     RailsPulse::CleanupRun.record!(

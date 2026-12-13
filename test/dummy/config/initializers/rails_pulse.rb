@@ -15,13 +15,11 @@ RailsPulse.configure do |config|
   # Opt-in API access for local CLI/MCP testing
   config.api_token = ENV["RAILS_PULSE_API_TOKEN"] if ENV["RAILS_PULSE_API_TOKEN"].present?
 
-  # Try storing only some full details locally:
-  # STORE_FULL_DETAILS_ABOVE=slow [STORE_FULL_DETAILS_SAMPLE_RATE=0.2] bin/rails server
-  if ENV["STORE_FULL_DETAILS_ABOVE"].present?
-    config.store_full_details = {
-      above_threshold: ENV["STORE_FULL_DETAILS_ABOVE"].to_sym,
-      sample_rate_below: ENV.fetch("STORE_FULL_DETAILS_SAMPLE_RATE", "0.01").to_f
-    }
+  # Try keeping only some full details locally (development defaults to :all):
+  # STORE_FULL_DETAILS=auto [FULL_DETAILS_PER_HOUR=6] bin/rails server
+  if ENV["STORE_FULL_DETAILS"].present?
+    config.store_full_details = ENV["STORE_FULL_DETAILS"]
+    config.full_details_per_hour = ENV.fetch("FULL_DETAILS_PER_HOUR", "60").to_i
   end
 
   # ====================================================================================================

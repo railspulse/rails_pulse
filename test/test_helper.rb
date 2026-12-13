@@ -51,6 +51,11 @@ class ActiveSupport::TestCase
   # Use Rails' built-in transactional cleanup
   self.use_transactional_tests = true
 
+  # Detail capture keeps per-route counters and lines for the life of the
+  # process; each test starts with fresh budgets and no lines from another
+  # test's routes.
+  setup { RailsPulse::DetailCapture.reset! }
+
   # Configure fixture paths for Rails engine
   self.fixture_paths = [ File.join(File.dirname(__FILE__), "fixtures") ]
 

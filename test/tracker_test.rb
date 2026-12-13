@@ -27,6 +27,42 @@ class RailsPulse::TrackerTest < ActiveSupport::TestCase
     }
   end
 
+  # Detail Capture Line Tests
+
+  test "refresh_capture_lines_if_due loads each route's lines from its baseline" do
+    route = rails_pulse_routes(:api_users)
+    route.update_columns(baseline_p95_duration: 240.0)
+
+    with_configuration(store_full_details: :auto) { RailsPulse::Tracker.refresh_capture_lines_if_due }
+
+    assert_in_delta 240.0, RailsPulse::DetailCapture.current.line_for([ route.controller_action, route.path ])[:slow]
+  end
+
+  test "refresh_capture_lines_if_due does nothing under :all" do
+    RailsPulse::DetailCapture.any_instance.expects(:refresh_lines_if_due).never
+
+    with_configuration(store_full_details: :all) { RailsPulse::Tracker.refresh_capture_lines_if_due }
+  end
+
+  test "a failed line reload is logged and tracking carries on" do
+    RailsPulse::DetailCapture.any_instance.stubs(:refresh_lines_if_due).raises(ActiveRecord::StatementInvalid, "boom")
+    RailsPulse.logger.stubs(:error)
+    RailsPulse.logger.expects(:error).with { |message| message.include?("boom") }.at_least_once
+
+    result = with_configuration(store_full_details: :auto, async: false) { RailsPulse::Tracker.track_request(@tracking_data) }
+
+    assert_kind_of RailsPulse::Request, result
+  end
+
+  test "inline tracking loads capture lines when they are due" do
+    route = rails_pulse_routes(:api_users)
+    route.update_columns(baseline_p95_duration: 90.0)
+
+    with_configuration(store_full_details: :auto, async: false) { RailsPulse::Tracker.track_request(@tracking_data) }
+
+    assert_in_delta 90.0, RailsPulse::DetailCapture.current.line_for([ route.controller_action, route.path ])[:slow]
+  end
+
   # Heartbeat Tests
 
   test "take_heartbeat_sample reports drops since the previous sample" do
