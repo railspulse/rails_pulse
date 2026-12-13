@@ -37,7 +37,7 @@ module RailsPulse
 
           assert_response :success
           assert_equal %w[period thresholds needs_attention], body.keys
-          assert_equal({ "slow" => 500, "very_slow" => 1500, "critical" => 3000 }, body["thresholds"]["routes"])
+          assert_equal "auto", body["thresholds"]["routes"]
           assert_equal 0, body["needs_attention"]["total"]
         end
 
@@ -60,10 +60,10 @@ module RailsPulse
           assert_includes item["reason"], "exceeds 3000ms threshold"
         end
 
-        test "thresholds echo auto when a kind is automatic" do
-          body = with_configuration(route_thresholds: :auto) { get_insights }
+        test "thresholds echo a fixed hash as milliseconds" do
+          body = with_configuration(route_thresholds: { slow: 400, very_slow: 1500, critical: 3000 }) { get_insights }
 
-          assert_equal "auto", body["thresholds"]["routes"]
+          assert_equal({ "slow" => 400, "very_slow" => 1500, "critical" => 3000 }, body["thresholds"]["routes"])
         end
 
         test "summarized is true once SummaryJob has written the period's overall row" do

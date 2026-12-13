@@ -54,8 +54,16 @@ class RailsPulse::ThresholdsTest < ActiveSupport::TestCase
       assert_in_delta 180.0, RailsPulse::Thresholds.request_lines(@route)[:slow]
     end
 
-    with_configuration(route_thresholds: { slow: 500 }, request_thresholds: { slow: 700, very_slow: 2000, critical: 4000 }) do
-      assert_in_delta 700.0, RailsPulse::Thresholds.request_lines(@route)[:slow]
+    with_configuration(route_thresholds: { slow: 400 }) do
+      assert_in_delta 400.0, RailsPulse::Thresholds.request_lines(@route)[:slow]
+    end
+
+    with_configuration(route_thresholds: { slow: 400 }, request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) do
+      assert_in_delta 800.0, RailsPulse::Thresholds.request_lines(@route)[:slow]
+    end
+
+    with_configuration(route_thresholds: :auto, request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) do
+      assert_in_delta 180.0, RailsPulse::Thresholds.request_lines(@route)[:slow]
     end
   end
 
@@ -92,12 +100,16 @@ class RailsPulse::ThresholdsTest < ActiveSupport::TestCase
     end
   end
 
-  test "request_status_sql uses request_thresholds under a fixed route hash" do
-    with_configuration(route_thresholds: { slow: 500 }, request_thresholds: { slow: 700, very_slow: 2000, critical: 4000 }) do
-      request = rails_pulse_requests(:users_request_1)
-      request.update_columns(duration: 800, route_id: @route.id)
+  test "request_status_sql uses the route hash, or a deprecated request_thresholds in its place" do
+    request = rails_pulse_requests(:users_request_1)
+    request.update_columns(duration: 600, route_id: @route.id)
 
+    with_configuration(route_thresholds: { slow: 400 }) do
       assert_equal 1, status_of(request)
+    end
+
+    with_configuration(route_thresholds: { slow: 400 }, request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) do
+      assert_equal 0, status_of(request)
     end
   end
 

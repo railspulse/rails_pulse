@@ -54,6 +54,55 @@ module RailsPulse
         assert_includes item.keys, :sort_score
       end
 
+      # Automatic Thresholds
+
+      test "under auto a route is judged against twice and four times its own usual P95" do
+        quiet = rails_pulse_routes(:api_users)
+        slow = rails_pulse_routes(:api_posts)
+        worst = rails_pulse_routes(:api_test)
+        [ quiet, slow, worst ].each do |route|
+          route.update_columns(baseline_p95_duration: 100.0, baseline_periods: 5, baseline_sample_count: 500)
+        end
+        create_route_summary(route: quiet, count: 100, errors: 0, p95: 150.0)
+        create_route_summary(route: slow, count: 100, errors: 0, p95: 250.0)
+        create_route_summary(route: worst, count: 100, errors: 0, p95: 410.0)
+
+        result = with_configuration(route_thresholds: :auto) { RailsPulse::Dashboard::NeedsAttention.new.to_attention_data }
+
+        critical = result[:critical].select { |item| item[:type] == "ROUTE" }
+        warning = result[:warning].select { |item| item[:type] == "ROUTE" }
+
+        assert_equal [ worst.path ], critical.map { |item| item[:name] }
+        assert_equal [ slow.path ], warning.map { |item| item[:name] }
+        assert_equal "410ms P95 · 4.1× its usual 100ms", critical.first[:reason]
+      end
+
+      test "under auto a route without enough history uses the default lines" do
+        route = rails_pulse_routes(:api_users)
+        route.update_columns(baseline_p95_duration: 100.0, baseline_periods: 1, baseline_sample_count: 500)
+        create_route_summary(route: route, count: 100, errors: 0, p95: 450.0)
+
+        result = with_configuration(route_thresholds: :auto) { RailsPulse::Dashboard::NeedsAttention.new.to_attention_data }
+
+        assert_empty (result[:critical] + result[:warning]).select { |item| item[:type] == "ROUTE" }
+      end
+
+      test "under auto queries and jobs use their own baselines" do
+        query = rails_pulse_queries(:simple_query)
+        query.update_columns(baseline_p95_duration: 10.0, baseline_periods: 5, baseline_sample_count: 500)
+        create_query_summary(query: query, count: 100, p95: 45.0)
+        job = rails_pulse_jobs(:mailer_job)
+        job.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+        create_job_summary(job: job, count: 100, errors: 0, p95: 500.0)
+
+        result = with_configuration(query_thresholds: :auto, job_thresholds: :auto, track_jobs: true) do
+          RailsPulse::Dashboard::NeedsAttention.new.to_attention_data
+        end
+
+        assert_equal [ "QUERY" ], result[:critical].map { |item| item[:type] } & %w[QUERY JOB]
+        assert_equal [ "JOB" ], result[:warning].map { |item| item[:type] } & %w[QUERY JOB]
+      end
+
       # Tier Assignment - Routes
 
       test "route with error rate >= 10% is classified as critical" do
@@ -507,7 +556,7 @@ module RailsPulse
 
         result = RailsPulse::Dashboard::NeedsAttention.new.to_attention_data
 
-        assert_equal 0, result[:total]
+        assert_empty (result[:critical] + result[:warning]).select { |item| item[:type] == "ROUTE" }
         assert_empty result[:critical]
         assert_empty result[:warning]
       end

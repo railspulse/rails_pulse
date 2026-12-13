@@ -291,9 +291,15 @@ module RailsPulse
         @initializer_updated = result[:status] == :updated
         return unless @initializer_updated
 
-        say "\nUpdated config/initializers/rails_pulse.rb with new settings:", :blue
-        result[:keys].each { |key| say "  - config.#{key}", :blue }
-        result[:hash_keys].each { |key| say "  - #{key}", :blue }
+        if result[:keys].any? || result[:hash_keys].any?
+          say "\nUpdated config/initializers/rails_pulse.rb with new settings:", :blue
+          result[:keys].each { |key| say "  - config.#{key}", :blue }
+          result[:hash_keys].each { |key| say "  - #{key}", :blue }
+        end
+        if result[:retired].any?
+          say "\nCommented out thresholds still at the old fixed defaults (now read as :auto):", :blue
+          result[:retired].each { |name| say "  - config.#{name}", :blue }
+        end
         say "Review with git diff and keep or discard hunks.", :green
       end
 

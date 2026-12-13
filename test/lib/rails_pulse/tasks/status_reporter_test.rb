@@ -22,7 +22,7 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     report
 
     assert_match(/\ARails Pulse #{Regexp.escape(RailsPulse::VERSION)}/, @output.string)
-    %w[Database: Schema: Migrations: Routes: Initializer: Tracking: Dashboard: API: Writer: Summaries: Retention: Cleanup: Jobs: Cloud:].each do |label|
+    %w[Database: Schema: Migrations: Routes: Initializer: Tracking: Dashboard: API: Writer: Summaries: Retention: Cleanup: Jobs: Thresholds: Cloud:].each do |label|
       assert_includes @output.string, label
     end
   end
@@ -305,6 +305,35 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
       assert report
     end
     assert_operator @output.string.index("OK — nothing to do."), :<, @output.string.index("Suggestions:")
+  end
+
+  test "automatic thresholds report how many subjects have lines of their own" do
+    assume_clean_install
+    rails_pulse_routes(:api_users).update_columns(baseline_p95_duration: 120.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_config(route_thresholds: :auto, query_thresholds: { slow: 50 }) { assert report }
+
+    assert_includes @output.string,
+                    "Thresholds: routes automatic (1 of #{RailsPulse::Route.count} with their own lines), queries fixed"
+  end
+
+  test "thresholds left at the old defaults are suggested for removal and do not fail the report" do
+    assume_clean_install
+
+    with_config(route_thresholds: { slow: 500, very_slow: 1500, critical: 3000 },
+                job_thresholds: { slow: 5_000, very_slow: 30_000, critical: 60_000 }) { assert report }
+
+    assert_match(/Suggestions:.*config\.route_thresholds and config\.job_thresholds in config\/initializers\/rails_pulse\.rb match the old fixed defaults, so Rails Pulse reads them as :auto/m,
+                 @output.string)
+    assert_includes @output.string, "OK — nothing to do."
+  end
+
+  test "a deprecated request_thresholds is suggested for removal" do
+    assume_clean_install
+
+    with_config(request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) { assert report }
+
+    assert_match(/Suggestions:.*config\.request_thresholds is deprecated/m, @output.string)
   end
 
   test "Cloud is reported off until the key and application are set" do

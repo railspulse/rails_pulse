@@ -90,11 +90,20 @@ class RailsPulse::DetailCaptureTest < ActiveSupport::TestCase
 
   # Line Tests
 
-  test "without a baseline the request thresholds decide what is slow" do
+  test "without a baseline the default route lines decide what is slow" do
     kept(5)
 
-    assert_equal 0, kept(1, duration: 699.0)
-    assert_equal 1, kept(1, duration: 700.0)
+    assert_equal 0, kept(1, duration: 499.0)
+    assert_equal 1, kept(1, duration: 500.0)
+  end
+
+  test "under a route hash a deprecated request_thresholds still decides what is slow" do
+    with_configuration(route_thresholds: { slow: 400 }, request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) do
+      kept(5)
+
+      assert_equal 0, kept(1, duration: 799.0)
+      assert_equal 1, kept(1, duration: 800.0)
+    end
   end
 
   test "a fast request that ran a query over the query slow line counts as slow" do
@@ -172,7 +181,7 @@ class RailsPulse::DetailCaptureTest < ActiveSupport::TestCase
   test "fixed route thresholds ignore baselines" do
     route = trusted_baseline(rails_pulse_routes(:api_users), 120.0)
 
-    with_configuration(route_thresholds: { slow: 500, very_slow: 1500, critical: 3000 }) do
+    with_configuration(route_thresholds: { slow: 400, very_slow: 1500, critical: 3000 }) do
       @capture.refresh_lines_if_due(now: HOUR)
 
       assert_nil @capture.line_for([ route.controller_action, route.path ])

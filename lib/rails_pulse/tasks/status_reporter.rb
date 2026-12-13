@@ -14,7 +14,8 @@ module RailsPulse
     #
     # Below that, "Suggestions" covers how the install is run rather than
     # whether it is current: SummaryJob or CleanupJob not running, hourly
-    # summaries kept too briefly, and jobs not tracked. Development and test
+    # summaries kept too briefly, jobs not tracked, and threshold settings
+    # left at the old defaults or deprecated. Development and test
     # environments rarely schedule either job, so these never change the
     # exit status.
     class StatusReporter
@@ -55,6 +56,7 @@ module RailsPulse
         print_retention
         print_cleanup
         print_jobs
+        print_thresholds
         print_cloud
         print_actions
         print_suggestions
@@ -329,6 +331,43 @@ module RailsPulse
         output.puts(count.zero? ? "Jobs:       tracked, none recorded yet" : "Jobs:       tracked, #{count} job class(es) recorded")
       rescue StandardError => e
         output.puts "Jobs:       could not check (#{e.class}: #{e.message})"
+      end
+
+      THRESHOLD_KINDS = { route: "routes", query: "queries", job: "jobs" }.freeze
+
+      # Under :auto, how many subjects have enough history for lines of their
+      # own; the rest use the fixed defaults (decision 0025).
+      def print_thresholds
+        parts = THRESHOLD_KINDS.map do |kind, label|
+          next "#{label} fixed" unless RailsPulse::Thresholds.auto?(kind)
+          next "#{label} automatic" unless RailsPulse::SchemaCheck.current?
+
+          model = "RailsPulse::#{kind.to_s.classify}".constantize
+          trusted = model.where.not(baseline_p95_duration: nil)
+            .where(baseline_periods: RailsPulse::Thresholds::MIN_BASELINE_PERIODS..)
+            .where(baseline_sample_count: RailsPulse::Thresholds::MIN_BASELINE_SAMPLES..)
+            .count
+          "#{label} automatic (#{delimited(trusted)} of #{delimited(model.count)} with their own lines)"
+        end
+        output.puts "Thresholds: #{parts.join(', ')}"
+        suggest_threshold_cleanup
+      rescue StandardError => e
+        output.puts "Thresholds: could not check (#{e.class}: #{e.message})"
+      end
+
+      def suggest_threshold_cleanup
+        at_defaults = config.thresholds_at_previous_defaults
+        if at_defaults.any?
+          names = at_defaults.map { |name| "config.#{name}" }.to_sentence
+          suggest "#{names} in config/initializers/rails_pulse.rb #{at_defaults.size == 1 ? 'matches' : 'match'} the old " \
+                  "fixed defaults, so Rails Pulse reads #{at_defaults.size == 1 ? 'it' : 'them'} as :auto. " \
+                  "rails generate rails_pulse:upgrade comments them out; set different values to keep fixed lines."
+        end
+
+        return unless config.request_thresholds
+
+        suggest "config.request_thresholds is deprecated and will be removed in the next release: route_thresholds now " \
+                "judges individual requests too. Move its values into route_thresholds, or remove it for automatic lines."
       end
 
       # Reported, never an action: a Cloud outage or a refused key must not

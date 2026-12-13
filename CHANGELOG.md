@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `route_thresholds`, `query_thresholds` and `job_thresholds` now default to `:auto`: each route, query and job is slow above its own usual P95 (from its baseline), very slow at twice that and critical at four times, so a report and an API call no longer share one line. Until a subject has three days of history it uses the old fixed defaults, and a threshold hash in the initializer still applies one set of lines to everything (#385).
+- Under `:auto` thresholds, Needs Attention, the dashboard health summary and `GET insights` warn when a route, query or job's P95 reaches twice its usual and call it critical at four times, and say how far past its usual it is, so a report that is always slow is not listed while an API call that doubled is (#385).
+- A `route_thresholds`, `query_thresholds` or `job_thresholds` hash with exactly the old template values is read as `:auto`, since it was never chosen. `rails generate rails_pulse:upgrade` comments such blocks out, and `rails rails_pulse:status` says which ones it found. To keep fixed lines, set any other values (#385).
 - The duration filters ("Slow", "Very slow", "Critical") compare each request, query or job run with its own route's, query's or job's lines, and a route, query or job page shows its lines in milliseconds (#385).
 - `config.store_full_details` now defaults to `:auto` outside development: each route keeps up to `config.full_details_per_hour` (60) requests an hour in full, errors and slow ones first, so stored detail stays flat as traffic grows while every chart and total still counts all traffic. Set `:all` to keep every request (#385).
 - `config.store_full_details` no longer takes the pre-release `{ above_threshold:, sample_rate_below: }` hash; setting one raises at boot with a pointer to `:auto`. The capture-rate warnings that tuned it are gone (#385).
@@ -33,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The dark theme is a warm charcoal instead of neutral grey, the theme toggle is labelled "Dark mode" or "Light mode" for the mode it switches to, and metric comparisons read "vs previous 7 days".
 - Removed the threshold suggestions from `GET insights` (`threshold_recommendations`), `rails-pulse insights` and the `rails_pulse_insights` MCP tool: automatic thresholds fit each route, query and job on their own (#385).
 - Dropped the `css-zero` development dependency: the base stylesheets and controllers that started from it are now maintained in the gem with their MIT attribution (#454). Gem development only; the built dashboard CSS is unchanged.
+
+### Deprecated
+
+- `config.request_thresholds`: `route_thresholds` now judges individual requests too. A custom value still applies to requests while `route_thresholds` is a hash, logs a warning at boot, and will be removed in the next release (#385).
 
 ### Fixed
 

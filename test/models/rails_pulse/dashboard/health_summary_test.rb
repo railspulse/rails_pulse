@@ -20,6 +20,22 @@ module RailsPulse
 
       # Structure Tests
 
+      # Automatic Thresholds
+
+      test "under auto route counts use each route's own lines" do
+        routes = %i[api_users api_posts api_test].map { |name| rails_pulse_routes(name) }
+        routes.each { |route| route.update_columns(baseline_p95_duration: 100.0, baseline_periods: 5, baseline_sample_count: 500) }
+        [ 150.0, 250.0, 410.0 ].zip(routes).each do |p95, route|
+          period_start = 2.days.ago.beginning_of_day
+          RailsPulse::Summary.create!(summarizable: route, period_type: "day", period_start: period_start,
+                                      period_end: period_start.end_of_day, count: 100, error_count: 0, p95_duration: p95)
+        end
+
+        counts = with_configuration(route_thresholds: :auto) { RailsPulse::Dashboard::HealthSummary.new.to_health_data[:routes] }
+
+        assert_equal({ healthy: 1, slow: 1, critical: 1 }, counts)
+      end
+
       # Tracking Tests
 
       test "tracking counts writers as writing, backlogged or dropping" do

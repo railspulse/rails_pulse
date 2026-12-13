@@ -246,8 +246,8 @@ class RailsPulse::StatusHelperTest < ActionView::TestCase
   end
 
   test "duration_options shows milliseconds under fixed thresholds" do
-    with_configuration(route_thresholds: { slow: 500, very_slow: 1500, critical: 3000 }) do
-      assert_equal "Slow (≥ 500ms)", duration_options(:route)[1][0]
+    with_configuration(route_thresholds: { slow: 400, very_slow: 1500, critical: 3000 }) do
+      assert_equal "Slow (≥ 400ms)", duration_options(:route)[1][0]
     end
   end
 

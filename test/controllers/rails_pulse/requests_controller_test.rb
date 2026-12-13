@@ -268,11 +268,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the slow threshold
-    slow_threshold = RailsPulse.configuration.request_thresholds[:slow] || 500
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, slow_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:slow]
     end
   end
 
@@ -282,11 +280,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the very_slow threshold
-    very_slow_threshold = RailsPulse.configuration.request_thresholds[:very_slow] || 1000
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, very_slow_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:very_slow]
     end
   end
 
@@ -296,11 +292,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the critical threshold
-    critical_threshold = RailsPulse.configuration.request_thresholds[:critical] || 2000
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, critical_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:critical]
     end
   end
 

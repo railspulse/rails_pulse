@@ -21,12 +21,13 @@ module RailsPulse
     MULTIPLES = { slow: 1, very_slow: 2, critical: 4 }.freeze
     FLOORS = { route: 50.0, query: 5.0, job: 100.0 }.freeze
     DEFAULTS = {
-      route: { slow: 500, very_slow: 1500, critical: 3000 },
-      query: { slow: 100, very_slow: 500, critical: 1000 },
-      job:   { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+      route: RailsPulse::Configuration::PREVIOUS_THRESHOLD_DEFAULTS[:route_thresholds],
+      query: RailsPulse::Configuration::PREVIOUS_THRESHOLD_DEFAULTS[:query_thresholds],
+      job:   RailsPulse::Configuration::PREVIOUS_THRESHOLD_DEFAULTS[:job_thresholds]
     }.freeze
     MIN_BASELINE_PERIODS = 3
     MIN_BASELINE_SAMPLES = 100
+    BASELINE_COLUMNS = %w[baseline_p95_duration baseline_periods baseline_sample_count].freeze
 
     SUBJECT_TABLES = {
       route: "rails_pulse_routes",
@@ -55,12 +56,43 @@ module RailsPulse
         MULTIPLES.transform_values { |multiple| slow * multiple }
       end
 
-      # The lines a subject's individual requests are judged against. Under
-      # auto these are the route's own; otherwise request_thresholds.
+      # The lines a route's individual requests are judged against: the
+      # route's own. Under a route hash, a deprecated custom
+      # request_thresholds still takes its place.
       def request_lines(route = nil)
         return lines(:route, route) if auto?(:route)
 
-        fill(:route, RailsPulse.configuration.request_thresholds)
+        fill(:route, RailsPulse.configuration.request_thresholds || setting(:route))
+      end
+
+      # The lines a P95 over a window is judged against by Needs Attention,
+      # the health summary and insights: { warning:, critical:, usual: }.
+      # Under auto a window's P95 is above the subject's baseline P95 about
+      # half the time by chance, so a trusted subject warns from very slow
+      # (twice its usual) and is critical at four times; usual is its slow
+      # line, for the reason to quote. Otherwise warning is the slow line
+      # and usual is nil.
+      def attention_lines(kind, subject = nil)
+        all = lines(kind, subject)
+        if auto?(kind) && trusted?(subject)
+          { warning: all[:very_slow], critical: all[:critical], usual: all[:slow] }
+        else
+          { warning: all[:slow], critical: all[:critical], usual: nil }
+        end
+      end
+
+      # No subject's attention warning line is below this, so a caller can
+      # drop healthy rows in SQL before judging the rest one by one.
+      def lowest_attention_line(kind)
+        return attention_lines(kind)[:warning] unless auto?(kind)
+
+        [ FLOORS.fetch(kind) * MULTIPLES[:very_slow], DEFAULTS.fetch(kind)[:slow] ].min.to_f
+      end
+
+      # The subject columns lines are read from, qualified by `table`, for a
+      # query that selects summary rows joined to their subject.
+      def baseline_columns(table)
+        BASELINE_COLUMNS.map { |column| "#{table}.#{column}" }
       end
 
       # Whether the subject has enough history for auto lines of its own.

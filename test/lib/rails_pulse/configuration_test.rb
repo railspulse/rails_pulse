@@ -642,10 +642,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
+        config.route_thresholds = { slow: 400, very_slow: 1500, critical: 3000 }
       end
 
-      assert_equal 500, config.route_thresholds[:slow]
+      assert_equal 400, config.route_thresholds[:slow]
     end
 
     test "request_thresholds= validates hash type" do
@@ -672,10 +672,39 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+        config.request_thresholds = { slow: 800, very_slow: 2000, critical: 4000 }
       end
 
       assert_equal 2000, config.request_thresholds[:very_slow]
+    end
+
+    test "request_thresholds= logs that it is deprecated" do
+      config = Configuration.new
+      RailsPulse.logger.expects(:warn).with { |message| message.include?("request_thresholds is deprecated") }
+
+      config.request_thresholds = { slow: 800, very_slow: 2000, critical: 4000 }
+    end
+
+    test "request_thresholds= at the previous default is dropped without a warning" do
+      config = Configuration.new
+      RailsPulse.logger.expects(:warn).never
+
+      config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+
+      assert_nil config.request_thresholds
+      assert_equal [ :request_thresholds ], config.thresholds_at_previous_defaults
+    end
+
+    test "a threshold hash equal to the previous default means auto" do
+      config = Configuration.new
+      config.route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
+      config.job_thresholds = { "slow" => 5_000.0, "very_slow" => 30_000, "critical" => 60_000 }
+      config.query_thresholds = { slow: 100, very_slow: 500, critical: 999 }
+
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.job_thresholds
+      assert_equal 999, config.query_thresholds[:critical]
+      assert_equal %i[route_thresholds job_thresholds], config.thresholds_at_previous_defaults
     end
 
     test "query_thresholds= validates numeric values" do
@@ -692,10 +721,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.query_thresholds = { slow: 100, very_slow: 500, critical: 1000 }
+        config.query_thresholds = { slow: 100, very_slow: 500, critical: 1200 }
       end
 
-      assert_equal 1000, config.query_thresholds[:critical]
+      assert_equal 1200, config.query_thresholds[:critical]
     end
 
     test "job_thresholds= validates numeric values" do
@@ -712,10 +741,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.job_thresholds = { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+        config.job_thresholds = { slow: 5_000, very_slow: 20_000, critical: 60_000 }
       end
 
-      assert_equal 30_000, config.job_thresholds[:very_slow]
+      assert_equal 20_000, config.job_thresholds[:very_slow]
     end
 
     test "threshold setters prevent SQL injection via configuration" do

@@ -43,6 +43,66 @@ module RailsPulse
         assert_equal({ keys: [], hash_keys: [] }, ConfigUpdater.missing(destination: @destination, source: @template))
       end
 
+      # Previous Default Threshold Tests
+
+      test "update comments out threshold hashes still at the old defaults and leaves custom ones" do
+        write_template "RailsPulse.configure do |config|\n  config.enabled = true\nend\n"
+        write_host <<~RUBY
+          RailsPulse.configure do |config|
+            config.enabled = true
+
+            config.route_thresholds = {
+              slow:      500,
+              very_slow: 1500,
+              critical:  3000
+            }
+
+            config.query_thresholds = { slow: 50, very_slow: 500, critical: 1000 }
+
+            config.job_thresholds = {
+              slow:      5_000,   # 5 seconds
+              very_slow: 30_000,  # 30 seconds
+              critical:  60_000   # 1 minute
+            }
+          end
+        RUBY
+
+        result = ConfigUpdater.update(destination: @destination, source: @template)
+        content = File.read(@destination)
+
+        assert_equal :updated, result[:status]
+        assert_equal %w[route_thresholds job_thresholds], result[:retired]
+        assert_includes content, "  # config.route_thresholds = {\n  #   slow:      500,"
+        assert_includes content, "  #   critical:  60_000   # 1 minute\n  # }"
+        assert_includes content, "\n  config.query_thresholds = { slow: 50, very_slow: 500, critical: 1000 }"
+        assert_equal 2, content.scan(ConfigUpdater.const_get(:RETIRED_NOTE).first).size
+      end
+
+      test "the commented-out file still loads, and the retired settings read as auto" do
+        write_template "RailsPulse.configure do |config|\n  config.enabled = true\nend\n"
+        write_host <<~RUBY
+          RailsPulse.configure do |config|
+            config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+          end
+        RUBY
+
+        ConfigUpdater.update(destination: @destination, source: @template)
+
+        assert_match(/^  # config\.request_thresholds = \{ slow: 700/, File.read(@destination))
+        assert_nothing_raised { RubyVM::InstructionSequence.compile(File.read(@destination)) }
+      end
+
+      test "a second update leaves the commented-out blocks alone" do
+        write_template "RailsPulse.configure do |config|\n  config.enabled = true\nend\n"
+        write_host "RailsPulse.configure do |config|\n  config.enabled = true\n  config.route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }\nend\n"
+
+        ConfigUpdater.update(destination: @destination, source: @template)
+        once = File.read(@destination)
+
+        assert_equal :unchanged, ConfigUpdater.update(destination: @destination, source: @template)[:status]
+        assert_equal once, File.read(@destination)
+      end
+
       # Insert Tests
 
       test "inserts missing settings without rewriting existing values" do

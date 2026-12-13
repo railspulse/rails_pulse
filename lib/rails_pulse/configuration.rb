@@ -153,9 +153,20 @@ module RailsPulse
                 :max_table_records,
                 :regression_thresholds,
                 :store_full_details,
-                :full_details_per_hour
+                :full_details_per_hour,
+                :thresholds_at_previous_defaults
 
     STORE_FULL_DETAILS_MODES = %i[auto all].freeze
+
+    # The fixed lines every install template wrote before thresholds became
+    # automatic. A host hash equal to one of these was left at the template's
+    # value rather than chosen, so it means :auto (decision 0025).
+    PREVIOUS_THRESHOLD_DEFAULTS = {
+      route_thresholds:   { slow: 500, very_slow: 1500, critical: 3000 },
+      request_thresholds: { slow: 700, very_slow: 2000, critical: 4000 },
+      query_thresholds:   { slow: 100, very_slow: 500, critical: 1000 },
+      job_thresholds:     { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+    }.freeze
 
     # :auto keeps up to full_details_per_hour requests per route an hour in
     # full, errors and slow ones first (RailsPulse::DetailCapture); :all keeps
@@ -203,9 +214,10 @@ module RailsPulse
       # :auto judges each route, query and job against its own baseline
       # (RailsPulse::Thresholds); a hash applies the same lines to all.
       @route_thresholds = :auto
-      @request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+      @request_thresholds = nil
       @query_thresholds = :auto
       @job_thresholds = :auto
+      @thresholds_at_previous_defaults = []
       # Exception thresholds are occurrence counts over the dashboard period,
       # not durations — an exception has no duration.
       @exception_thresholds = { warning: 10, critical: 100 }
@@ -331,19 +343,34 @@ module RailsPulse
     # Custom setters for thresholds with validation to prevent SQL injection
     # via configuration values interpolated into queries
     def route_thresholds=(value)
+      @thresholds_at_previous_defaults -= [ :route_thresholds ]
       @route_thresholds = subject_thresholds(value, "route_thresholds")
     end
 
+    # Deprecated: route_thresholds judges individual requests too. A custom
+    # hash still applies to individual requests while route_thresholds is a
+    # hash, for one release.
     def request_thresholds=(value)
+      @thresholds_at_previous_defaults -= [ :request_thresholds ]
+      if value.nil? || previous_default?(:request_thresholds, value)
+        @request_thresholds = nil
+        return
+      end
+
       validate_threshold_hash!(value, "request_thresholds")
+      RailsPulse.logger.warn "config.request_thresholds is deprecated and will be removed in the next " \
+                             "release: route_thresholds now judges individual requests as well. It still applies to " \
+                             "requests while route_thresholds is a hash, and is ignored under route_thresholds = :auto."
       @request_thresholds = value
     end
 
     def query_thresholds=(value)
+      @thresholds_at_previous_defaults -= [ :query_thresholds ]
       @query_thresholds = subject_thresholds(value, "query_thresholds")
     end
 
     def job_thresholds=(value)
+      @thresholds_at_previous_defaults -= [ :job_thresholds ]
       @job_thresholds = subject_thresholds(value, "job_thresholds")
     end
 
@@ -405,13 +432,15 @@ module RailsPulse
 
     def validate_thresholds!
       subject_thresholds(@route_thresholds, "route_thresholds")
-      validate_threshold_hash!(@request_thresholds, "request_thresholds")
+      validate_threshold_hash!(@request_thresholds, "request_thresholds") if @request_thresholds
       subject_thresholds(@query_thresholds, "query_thresholds")
       subject_thresholds(@job_thresholds, "job_thresholds")
       validate_threshold_hash!(@exception_thresholds, "exception_thresholds")
     end
 
-    # :auto (or "auto"), or a hash of positive numbers.
+    # :auto (or "auto"), or a hash of positive numbers. A hash equal to the
+    # previous template default is :auto, and is remembered so
+    # `rails rails_pulse:status` can say so.
     def subject_thresholds(value, name)
       return :auto if value.to_s == "auto"
 
@@ -420,7 +449,18 @@ module RailsPulse
       end
 
       validate_threshold_hash!(value, name)
+      return :auto if previous_default?(name.to_sym, value)
+
       value
+    end
+
+    def previous_default?(name, value)
+      return false unless value.is_a?(Hash)
+
+      matches = value.to_h { |key, number| [ key.to_sym, number.to_f ] } ==
+        PREVIOUS_THRESHOLD_DEFAULTS.fetch(name).transform_values(&:to_f)
+      @thresholds_at_previous_defaults |= [ name ] if matches
+      matches
     end
 
     def validate_retention_settings!

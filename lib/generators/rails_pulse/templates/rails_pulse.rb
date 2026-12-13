@@ -21,9 +21,6 @@ RailsPulse.configure do |config|
   # config.route_thresholds = :auto   # or { slow: 500, very_slow: 1500, critical: 3000 }
   # config.query_thresholds = :auto   # or { slow: 100, very_slow: 500, critical: 1000 }
 
-  # Lines for individual requests when route_thresholds is a hash (milliseconds)
-  # config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
-
   # ====================================================================================================
   #                                        SERVICE LEVEL OBJECTIVES (SLO)
   # ====================================================================================================

@@ -161,6 +161,16 @@ module RailsPulse
 
     # Ordering and Cap
 
+    test "under auto a route below the fixed lines is listed when it is past its own" do
+      @route.update_columns(baseline_p95_duration: 60.0, baseline_periods: 5, baseline_sample_count: 500)
+      summary_for(@route, p95: 130.0)
+
+      result = with_configuration(route_thresholds: :auto) { insights_for }
+
+      assert_equal [ @route.id ], result[:warning].map { |item| item[:id] }
+      assert_equal "130ms P95 · 2.2× its usual 60ms", result[:warning].first[:reason]
+    end
+
     test "caps output at 10 items" do
       11.times do |i|
         route = RailsPulse::Route.create!(http_methods: '["GET"]', path: "/cap-test-#{i}", controller_action: "cap#test#{i}")
