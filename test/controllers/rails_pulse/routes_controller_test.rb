@@ -708,6 +708,15 @@ class RailsPulse::RoutesControllerTest < ActionDispatch::IntegrationTest
     assert_nil assigns(:time_range)&.min_performance_status
   end
 
+  test "show states the route's lines under the filters" do
+    route = rails_pulse_routes(:api_users)
+
+    get rails_pulse.route_path(route)
+
+    assert_response :success
+    assert_select "#threshold-lines", text: /\ASlow ≥ \d+ms · very slow ≥ \d+ms · critical ≥ \d+ms, /
+  end
+
   test "a duration filter compares each route with its own lines under auto thresholds" do
     RailsPulse::Summary.delete_all
     fast_route = rails_pulse_routes(:api_test)

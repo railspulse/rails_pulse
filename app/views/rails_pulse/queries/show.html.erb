@@ -31,6 +31,7 @@
         <%= form.submit "Search", class: "btn" %>
       <% end %>
     </div>
+    <p class="text-xs text-subtle mbe-2" id="threshold-lines"><%= threshold_lines_summary(:query, @query) %></p>
 
     <% if @has_chart_data %>
       <%= render "rails_pulse/queries/chart_tabs" %>
