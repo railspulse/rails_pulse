@@ -173,6 +173,15 @@ class RailsPulse::ExceptionsControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:occurrences)
   end
 
+  test "show lists each occurrence's sent as and referrer" do
+    get rails_pulse.exception_path(@group)
+
+    assert_select "th", text: "Sent As"
+    assert_select "th", text: "Referrer"
+    assert_select "td", text: "Turbo Frame #post_preview"
+    assert_select "td", text: "https://example.com/posts?page=2"
+  end
+
   test "show assigns latest_occurrence" do
     get rails_pulse.exception_path(@group)
 

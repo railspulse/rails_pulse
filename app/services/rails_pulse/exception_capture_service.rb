@@ -18,10 +18,13 @@ module RailsPulse
     @_deploy_sha_cached_at = nil
 
     class << self
-      def capture(exception, request_url: nil, request_method: nil, request_params: nil, environment: nil, deploy_sha: nil)
+      # request_context is a hash of referrer, kind and turbo_frame;
+      # ExceptionRequestContext.from_headers(request.headers, format: request.format)
+      # builds one from a request.
+      def capture(exception, request_url: nil, request_method: nil, request_params: nil, request_context: nil, environment: nil, deploy_sha: nil)
         return unless RailsPulse::SchemaCheck.tracking_allowed?
 
-        new(exception, request_url: request_url, request_method: request_method, request_params: request_params, environment: environment, deploy_sha: deploy_sha).capture
+        new(exception, request_url: request_url, request_method: request_method, request_params: request_params, request_context: request_context, environment: environment, deploy_sha: deploy_sha).capture
       end
 
       def fetch_deploy_sha
@@ -44,11 +47,12 @@ module RailsPulse
       end
     end
 
-    def initialize(exception, request_url: nil, request_method: nil, request_params: nil, environment: nil, deploy_sha: nil)
+    def initialize(exception, request_url: nil, request_method: nil, request_params: nil, request_context: nil, environment: nil, deploy_sha: nil)
       @exception = exception
       @request_url = request_url
       @request_method = request_method
       @request_params = request_params
+      @request_context = request_context
       @environment = environment || Rails.env.to_s
       @deploy_sha = deploy_sha
     end
@@ -221,6 +225,7 @@ module RailsPulse
         request_url:     @request_url&.to_s&.slice(0, ExceptionOccurrence::MAX_REQUEST_URL_LENGTH),
         request_method:  @request_method,
         request_params:  filtered_params,
+        request_context: ExceptionRequestContext.sanitize(@request_context),
         environment:     @environment,
         deploy_sha:      @deploy_sha || current_deploy_sha,
         occurred_at:     now

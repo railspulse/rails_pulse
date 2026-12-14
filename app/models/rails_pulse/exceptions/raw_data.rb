@@ -123,6 +123,8 @@ module RailsPulse
           if occurrence.request_url.present?
             lines << "- Endpoint: #{occurrence.request_method.presence || '?'} #{occurrence.request_url}"
           end
+          lines << "- Sent as: #{occurrence.request_kind_label}" if occurrence.request_kind_label.present?
+          lines << "- Referrer (filtered): #{occurrence.referrer}" if occurrence.referrer.present?
           lines << "- Deploy SHA: #{occurrence.deploy_sha}" if occurrence.deploy_sha.present?
           lines << "- Occurred at: #{timestamp(occurrence.occurred_at)}"
         end

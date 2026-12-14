@@ -78,6 +78,13 @@ module RailsPulse
         refute_includes output, "GET /posts/998"
       end
 
+      test "reports how the request was sent and its referrer in occurrence mode" do
+        output = report(@group, occurrence: @occurrence, aggregates: false)
+
+        assert_includes output, "- Sent as: Turbo Frame #post_preview"
+        assert_includes output, "- Referrer (filtered): https://example.com/posts?page=2"
+      end
+
       test "omits aggregate sections when aggregates are disabled" do
         output = report(@group, occurrence: @occurrence, aggregates: false)
 
@@ -162,6 +169,8 @@ module RailsPulse
         output = report(rails_pulse_exception_groups(:zero_division), occurrence: occurrence, aggregates: false)
 
         refute_includes output, "- Endpoint:"
+        refute_includes output, "- Sent as:"
+        refute_includes output, "- Referrer"
         assert_includes output, "- Environment: production"
       end
 

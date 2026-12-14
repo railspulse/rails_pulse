@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each exception occurrence now records the page that sent the failing request (its referrer, with sensitive query values filtered) and how it was sent: a full page load, a Turbo Drive visit, a Turbo Frame (with the frame's id) or a Turbo Stream. Both appear on the occurrence pages, in Raw Data, and in the API, CLI and MCP (#398). Upgrading adds a column, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until it exists.
 - The dashboard now says when cleanup itself has stopped, based on the last recorded cleanup run: a warning when `RailsPulse::CleanupJob` has never run with requests past retention or when its last run is over two days old, and a critical item when the last run failed. The Storage page's Cleanup panel also shows when cleanup last ran and what it deleted. (#358)
 - The Routes, Queries and Jobs tables have a Total time column (how often each ran times how long it took) and sort by it by default, so what costs the most overall comes first rather than what is slowest on a single visit (#397).
 - `config.default_disabled_tags` (for example `["ignored"]`) hides the listed tags in every dashboard session until a user switches them back on in Global Filters, so tagged noise stays hidden across logins and for the whole team (#331).

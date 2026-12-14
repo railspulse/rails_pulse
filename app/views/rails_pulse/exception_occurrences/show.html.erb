@@ -12,6 +12,14 @@
       <dt>Request</dt>
       <dd><%= @occurrence.request_method %> <%= @occurrence.request_url %></dd>
     <% end %>
+    <% if @occurrence.request_kind_label.present? %>
+      <dt>Sent As</dt>
+      <dd><%= @occurrence.request_kind_label %></dd>
+    <% end %>
+    <% if @occurrence.referrer.present? %>
+      <dt>Referrer</dt>
+      <dd><code><%= @occurrence.referrer %></code></dd>
+    <% end %>
     <dt>Environment</dt>
     <dd><%= @occurrence.environment.presence || "—" %></dd>
     <% if @occurrence.deploy_sha.present? %>

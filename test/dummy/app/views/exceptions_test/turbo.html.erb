@@ -1,0 +1,36 @@
+<% content_for :head do %>
+  <%# Turbo is loaded on this page only, so the rest of the dummy app keeps plain form posts. %>
+  <script type="module">import "https://cdn.jsdelivr.net/npm/@hotwired/turbo@8.0.12/dist/turbo.es2017-esm.js"</script>
+<% end %>
+
+<h1>Turbo Exception Playground</h1>
+<p class="meta" style="margin-bottom: 16px;">
+  Each control below calls the same failing endpoint in a different way. Rails Pulse records
+  where each request came from (this page, with its <code>reset_token</code> filtered) and how it was sent.
+  See them in <a href="/rails_pulse/exceptions" data-turbo="false">Exceptions</a>.
+</p>
+
+<div style="display: grid; gap: 12px; max-width: 640px;">
+  <div class="card">
+    <h3>Full page load</h3>
+    <%= link_to "Open without Turbo", turbo_failure_path, id: "full-page-load", data: { turbo: false } %>
+  </div>
+
+  <div class="card">
+    <h3>Turbo Drive visit</h3>
+    <%= link_to "Visit with Turbo Drive", turbo_failure_path, id: "drive-visit" %>
+  </div>
+
+  <div class="card">
+    <h3>Turbo Frame</h3>
+    <turbo-frame id="comment_preview">
+      <%= link_to "Load preview into frame", turbo_failure_path, id: "frame-load" %>
+    </turbo-frame>
+  </div>
+
+  <div class="card">
+    <h3>Turbo Stream form submission</h3>
+    <%= button_to "Submit comment", turbo_failure_path, id: "stream-submit",
+          params: { comment: { body: "Hello" } } %>
+  </div>
+</div>

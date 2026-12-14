@@ -313,6 +313,8 @@ module RailsPulse
           "first_seen_at" => "t0", "last_seen_at" => "t1",
           "occurrences" => [ { "occurred_at" => "t1", "request_method" => "POST", "request_url" => "/calc",
                                "environment" => "production", "request_params" => { "n" => "0" },
+                               "request_kind" => "turbo_stream", "turbo_frame" => "calculator",
+                               "referrer" => "https://example.com/calc",
                                "backtrace" => [ { "file" => "app/services/calc.rb", "line" => 7, "method" => "divide" },
                                                 { "file" => "gems/x.rb", "line" => 1, "method" => "call" } ] } ]
         })
@@ -323,6 +325,8 @@ module RailsPulse
         assert_equal "3", captured_params["occurrences"]
         assert_includes out, "ZeroDivisionError  #42"
         assert_includes out, "POST /calc"
+        assert_includes out, "Sent as:  turbo_stream #calculator"
+        assert_includes out, "Referrer: https://example.com/calc"
         assert_includes out, "app/services/calc.rb:7 in divide"
         assert_includes out, "gems/x.rb:1"
       end

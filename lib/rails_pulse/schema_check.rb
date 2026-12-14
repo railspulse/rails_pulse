@@ -43,7 +43,8 @@ module RailsPulse
       "rails_pulse_operations" => %w[actual_sql row_count repeated_query_group],
       "rails_pulse_jobs" => %w[p95_duration p99_duration baseline_computed_at],
       "rails_pulse_summaries" => %w[p90_duration histogram],
-      "rails_pulse_exception_groups" => %w[location]
+      "rails_pulse_exception_groups" => %w[location],
+      "rails_pulse_exception_occurrences" => %w[request_context]
     }.freeze
 
     class << self

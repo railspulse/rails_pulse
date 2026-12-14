@@ -17,6 +17,8 @@ Rails.application.routes.draw do
 
   get  "exceptions_test",        to: "exceptions_test#index",     as: :exceptions_test
   post "exceptions_test/raise",  to: "exceptions_test#raise_exception", as: :raise_test_exception
+  get  "exceptions_test/turbo",  to: "exceptions_test#turbo",     as: :turbo_exceptions_test
+  match "exceptions_test/turbo_failure", to: "exceptions_test#turbo_failure", via: %i[get post], as: :turbo_failure
 
   get  "sign_in", to: "home#index"
   post "sign_in", to: "home#index"

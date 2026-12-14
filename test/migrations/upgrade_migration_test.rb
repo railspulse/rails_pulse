@@ -37,6 +37,7 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     AddP90DurationToRailsPulseSummaries
     AddBaselineColumnsToRoutesQueriesAndJobs
     AddHistogramToRailsPulseSummaries
+    AddRequestContextToExceptionOccurrences
   ].freeze
 
   def setup
@@ -82,6 +83,13 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     run_all_migrations
 
     assert @conn.column_exists?(:rails_pulse_summaries, :histogram), "histogram missing on summaries"
+  end
+
+  test "upgrade from v0.2.7 adds request_context to exception occurrences" do
+    load_baseline(RailsPulse::TestSchemas::V027)
+    run_all_migrations
+
+    assert @conn.column_exists?(:rails_pulse_exception_occurrences, :request_context), "request_context missing on exception occurrences"
   end
 
   test "upgrade from v0.2.7 adds the baseline columns to routes, queries and jobs" do
