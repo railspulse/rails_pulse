@@ -1,9 +1,6 @@
 module RailsPulse
   class Job < RailsPulse::ApplicationRecord
     include Taggable
-    include HasPerformanceStatus
-
-    performance_status_attribute :avg_duration
 
     self.table_name = "rails_pulse_jobs"
 

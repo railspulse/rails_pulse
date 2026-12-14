@@ -245,22 +245,35 @@ class RailsPulse::StatusHelperTest < ActionView::TestCase
     assert_equal :all, options[0][1]
   end
 
-  test "duration_threshold_filter_options returns correct format" do
-    options = duration_threshold_filter_options(:route)
-
-    assert_kind_of Array, options
-    assert_operator options.length, :>, 0
-    assert_equal "All Routes", options.first[0]
-    assert_nil options.first[1]
-
-    # Subsequent options should have threshold values
-    assert options[1..-1].all? { |label, value| value.is_a?(Numeric) }
+  test "duration_options shows milliseconds under fixed thresholds" do
+    with_configuration(route_thresholds: { slow: 400, very_slow: 1500, critical: 3000 }) do
+      assert_equal "Slow (≥ 400ms)", duration_options(:route)[1][0]
+    end
   end
 
-  test "duration_threshold_filter_options for jobs uses correct label" do
-    options = duration_threshold_filter_options(:job)
+  test "duration_options describes the auto lines on an index page" do
+    with_configuration(route_thresholds: :auto) do
+      labels = duration_options(:route).drop(1).map(&:first)
 
-    assert_equal "All Job Runs", options.first[0]
+      assert_equal [ "Slow (≥ usual P95)", "Very Slow (≥ 2× usual P95)", "Critical (≥ 4× usual P95)" ], labels
+    end
+  end
+
+  test "duration_options shows a subject's own lines on its page under auto" do
+    @test_route.update_columns(baseline_p95_duration: 180.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(route_thresholds: :auto) do
+      labels = duration_options(:route, subject: @test_route).drop(1).map(&:first)
+
+      assert_equal [ "Slow (≥ 180ms)", "Very Slow (≥ 360ms)", "Critical (≥ 720ms)" ], labels
+    end
+  end
+
+  test "duration_options names job runs on a job's page" do
+    with_configuration(job_thresholds: :auto) do
+      assert_equal "All Job Runs", duration_options(:job, subject: RailsPulse::Job.new)[0][0]
+      assert_equal "All Jobs", duration_options(:job)[0][0]
+    end
   end
 
   test "truncate_sql handles nil input" do

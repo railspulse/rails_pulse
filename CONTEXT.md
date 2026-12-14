@@ -51,11 +51,15 @@ The historical comparison compares the traffic-weighted metric across `baseline_
 _Avoid_: trend (that word is reserved for the metric-card arrow against the previous period)
 
 **Stored baseline**:
-What normal looks like for one route, query or job: its traffic-weighted P50, P90 and P95 across `baseline_window` of complete day summaries, kept in `baseline_*` columns on the subject's own row and rebuilt after each day summary. `baseline_sample_count` and `baseline_periods` say how much history it rests on. The historical comparison does not read it; it computes its own baseline, which stops where the comparison window begins.
+What normal looks like for one route, query or job: its P50, P90 and P95 across `baseline_window` of complete day summaries, read from their histograms added together, kept in `baseline_*` columns on the subject's own row and rebuilt after each day summary. `baseline_sample_count` and `baseline_periods` say how much history it rests on. The historical comparison does not read it; it computes its own baseline, which stops where the comparison window begins.
 _Avoid_: threshold (a threshold is a line derived from a baseline or set in config), average
 
+**Lines**:
+The slow, very slow and critical durations a route, query or job is judged against. Under `:auto` thresholds they are its stored baseline P95 (raised to a noise floor), twice that and four times that; otherwise the configured hash (decision 0025).
+_Avoid_: limits, cutoffs
+
 **Performance status**:
-The bucket a route, request, query or job falls into against its thresholds hash: `healthy`, `slow`, `very_slow` or `critical`. The dashboard health bar folds `very_slow` into `slow` and reports three counts.
+The bucket a route, request, query or job falls into against its lines: `healthy`, `slow`, `very_slow` or `critical`. The dashboard health bar folds `very_slow` into `slow` and reports three counts.
 _Avoid_: severity, level, grade
 
 ### Organisation

@@ -23,7 +23,7 @@
           data-rails-pulse--chart-switcher-target="chartTypeInput"
         >
         <%= form.select :duration,
-          duration_options(:query),
+          duration_options(:query, subject: @query),
           { selected: @time_range&.selected_response_range },
           { class: "input" }
         %>
@@ -31,6 +31,7 @@
         <%= form.submit "Search", class: "btn" %>
       <% end %>
     </div>
+    <p class="text-xs text-subtle mbe-2" id="threshold-lines"><%= threshold_lines_summary(:query, @query) %></p>
 
     <% if @has_chart_data %>
       <%= render "rails_pulse/queries/chart_tabs" %>

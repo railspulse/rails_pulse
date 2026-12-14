@@ -28,21 +28,23 @@ module RailsPulse
           previous_runs = metrics&.previous_runs.to_i
           previous_weighted_p95 = metrics&.previous_weighted_p95.to_f
 
-          current_p95 = weighted_average(current_weighted_p95, current_runs)
-          previous_p95 = weighted_average(previous_weighted_p95, previous_runs)
+          current_p95 = merged_p95(base_query.where(period_start: current_window_start..))&.round(1) ||
+            weighted_average(current_weighted_p95, current_runs)
 
           baseline = baseline_trend_for(@subject, metric: :p95)
 
           if baseline
             trend_icon, trend_amount, trend_caption = baseline
           elsif show_trend?
+            previous_p95 = merged_p95(base_query.where(period_start: range_start...current_window_start))&.round(1) ||
+              weighted_average(previous_weighted_p95, previous_runs)
             trend_icon, trend_amount = trend_for(current_p95, previous_p95)
           end
 
           grouped_weighted = bucket_by_period(base_query) { |relation| relation.sum(Arel.sql("rails_pulse_summaries.p95_duration * rails_pulse_summaries.count")) }
           grouped_counts = bucket_by_period(base_query) { |relation| relation.sum("rails_pulse_summaries.count") }
 
-          sparkline_data = sparkline_from_averages(grouped_weighted, grouped_counts)
+          sparkline_data = sparkline_from_averages(grouped_weighted, grouped_counts, merged_p95_by_period(base_query.where(period_start: current_window_start..)))
 
           {
             id: "jobs_p95_duration",
@@ -56,7 +58,7 @@ module RailsPulse
             trend_text: trend_caption || (show_trend? ? comparison_period_text : nil),
             period_stat: current_runs > 0 ? "Across #{format_number(current_runs)} runs" : period_date_range,
             help_heading: "P95 Duration",
-            help_text: "The 95th percentile execution time — 95% of jobs complete faster than this. Weighted by job volume across all classes. A rising P95 indicates jobs are becoming slower, which may cause queue backlog."
+            help_text: "The 95th percentile execution time — 95% of runs in the window complete faster than this, across every job shown. A rising P95 indicates jobs are becoming slower, which may cause queue backlog."
           }
         end
 
@@ -68,11 +70,12 @@ module RailsPulse
           (weighted_duration.to_f / total_runs).round(1)
         end
 
-        def sparkline_from_averages(weighted_by_period, counts_by_period)
+        # Weighted averages stand only for periods without histograms.
+        def sparkline_from_averages(weighted_by_period, counts_by_period, merged_by_period)
           averages = counts_by_period.each_with_object({}) do |(period, count), hash|
             hash[period] = count.to_f.zero? ? 0.0 : (weighted_by_period[period].to_f / count).round(1)
           end
-          sparkline_from(averages)
+          sparkline_from(averages.merge(merged_by_period.transform_values { |value| value.round(1) }))
         end
       end
     end

@@ -11,9 +11,6 @@ module RailsPulse
         @period_type     = period_type
         @window          = window
         @storage_pressure = storage_pressure
-        @route_thresholds = RailsPulse.configuration.route_thresholds
-        @query_thresholds = RailsPulse.configuration.query_thresholds
-        @job_thresholds   = RailsPulse.configuration.job_thresholds
         @exception_thresholds = RailsPulse.configuration.exception_thresholds
       end
 
@@ -31,16 +28,10 @@ module RailsPulse
       private
 
       def route_counts
-        data = RailsPulse::Summary
-          .with_tag_filters(@disabled_tags, @show_non_tagged)
-          .where(summarizable_type: "RailsPulse::Route")
-          .merge(period_summaries)
-          .group("summarizable_id")
+        data = with_subject(:route, "RailsPulse::Route", "rails_pulse_routes")
           .select(
-            "summarizable_id",
-            "SUM(p95_duration * count) / NULLIF(SUM(count), 0) as p95_duration",
-            "SUM(count) as total_count",
-            "SUM(error_count) as total_errors"
+            "SUM(rails_pulse_summaries.count) as total_count",
+            "SUM(rails_pulse_summaries.error_count) as total_errors"
           )
 
         healthy = slow = critical = 0
@@ -50,9 +41,11 @@ module RailsPulse
           errors     = r.total_errors.to_i
           error_rate = total > 0 ? (errors * 100.0 / total) : 0.0
 
-          if p95 >= @route_thresholds[:critical] || error_rate >= CRITICAL_ERROR_RATE
+          lines      = RailsPulse::Thresholds.attention_lines(:route, r)
+
+          if p95 >= lines[:critical] || error_rate >= CRITICAL_ERROR_RATE
             critical += 1
-          elsif p95 >= @route_thresholds[:slow] || error_rate >= WARNING_ERROR_RATE
+          elsif p95 >= lines[:warning] || error_rate >= WARNING_ERROR_RATE
             slow += 1
           else
             healthy += 1
@@ -63,23 +56,16 @@ module RailsPulse
       end
 
       def query_counts
-        data = RailsPulse::Summary
-          .with_tag_filters(@disabled_tags, @show_non_tagged)
-          .where(summarizable_type: "RailsPulse::Query")
-          .merge(period_summaries)
-          .group("summarizable_id")
-          .select(
-            "summarizable_id",
-            "SUM(p95_duration * count) / NULLIF(SUM(count), 0) as p95_duration"
-          )
+        data = with_subject(:query, "RailsPulse::Query", "rails_pulse_queries")
 
         healthy = slow = critical = 0
         data.each do |r|
           p95 = r.p95_duration.to_f
+          lines = RailsPulse::Thresholds.attention_lines(:query, r)
 
-          if p95 >= @query_thresholds[:critical]
+          if p95 >= lines[:critical]
             critical += 1
-          elsif p95 >= @query_thresholds[:slow]
+          elsif p95 >= lines[:warning]
             slow += 1
           else
             healthy += 1
@@ -87,6 +73,25 @@ module RailsPulse
         end
 
         { healthy: healthy, slow: slow, critical: critical }
+      end
+
+      # Each subject's window P95 with the baseline columns its lines come
+      # from (Thresholds.attention_lines).
+      def with_subject(kind, type, table)
+        baseline = RailsPulse::Thresholds.baseline_columns(table)
+
+        RailsPulse::Summary
+          .with_tag_filters(@disabled_tags, @show_non_tagged)
+          .joins("INNER JOIN #{table} ON #{table}.id = rails_pulse_summaries.summarizable_id")
+          .where(summarizable_type: type)
+          .merge(period_summaries)
+          .group("rails_pulse_summaries.summarizable_id", *baseline)
+          .select(
+            "rails_pulse_summaries.summarizable_id",
+            *baseline,
+            "SUM(rails_pulse_summaries.p95_duration * rails_pulse_summaries.count) / " \
+              "NULLIF(SUM(rails_pulse_summaries.count), 0) as p95_duration"
+          )
       end
 
       def storage_counts
@@ -126,17 +131,11 @@ module RailsPulse
       def job_counts
         return nil unless RailsPulse.configuration.track_jobs
 
-        data = RailsPulse::Summary
-          .with_tag_filters(@disabled_tags, @show_non_tagged)
-          .where(summarizable_type: "RailsPulse::Job")
-          .merge(period_summaries)
-          .group("summarizable_id")
-          .having("SUM(count) > 0")
+        data = with_subject(:job, "RailsPulse::Job", "rails_pulse_jobs")
+          .having("SUM(rails_pulse_summaries.count) > 0")
           .select(
-            "summarizable_id",
-            "SUM(p95_duration * count) / NULLIF(SUM(count), 0) as p95_duration",
-            "SUM(count) as total_count",
-            "SUM(error_count) as total_errors"
+            "SUM(rails_pulse_summaries.count) as total_count",
+            "SUM(rails_pulse_summaries.error_count) as total_errors"
           )
 
         healthy = slow = critical = 0
@@ -144,9 +143,11 @@ module RailsPulse
           failure_rate = r.total_errors.to_i * 100.0 / r.total_count.to_i
           p95          = r.p95_duration.to_f
 
-          if failure_rate >= CRITICAL_JOB_FAILURE_RATE || p95 >= @job_thresholds[:critical]
+          lines        = RailsPulse::Thresholds.attention_lines(:job, r)
+
+          if failure_rate >= CRITICAL_JOB_FAILURE_RATE || p95 >= lines[:critical]
             critical += 1
-          elsif failure_rate >= WARNING_JOB_FAILURE_RATE || p95 >= @job_thresholds[:slow]
+          elsif failure_rate >= WARNING_JOB_FAILURE_RATE || p95 >= lines[:warning]
             slow += 1
           else
             healthy += 1

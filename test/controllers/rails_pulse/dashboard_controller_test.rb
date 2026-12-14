@@ -225,6 +225,21 @@ class RailsPulse::DashboardControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "needs attention explains what counts as slow" do
+    get rails_pulse.root_path
+
+    assert_response :success
+    assert_select "#needs-attention #attention-threshold-explanation", text: /twice its usual/
+  end
+
+  test "needs attention always shows its rule, with a link to the Total time ranking" do
+    get rails_pulse.root_path
+
+    assert_response :success
+    assert_select "#needs-attention #attention-threshold-rule", text: /2× their usual P95/
+    assert_select "#attention-threshold-rule a[href=?]", rails_pulse.routes_path, text: "Sort routes by Total time"
+  end
+
   test "response includes needs attention panel" do
     get rails_pulse.root_path
 

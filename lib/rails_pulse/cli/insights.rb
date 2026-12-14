@@ -6,13 +6,10 @@ module RailsPulse
     class Insights < BaseCommand
       PERIODS = %w[hour day week month].freeze
 
-      desc "show", "What needs attention over one period, and whether the thresholds fit it"
+      desc "show", "What needs attention over one period"
       long_desc <<~DESC
         Reads one summary period (an hour, day, week or month) and lists the routes, queries
-        and jobs past their slow or critical thresholds, critical first, ten at most. Then
-        checks route_thresholds, query_thresholds and job_thresholds against the period's
-        slowest routes and jobs and most expensive queries, and suggests an initializer line when a slow threshold is
-        exceeded by most of them or a critical threshold is never approached.
+        and jobs past their slow or critical thresholds, critical first, ten at most.
 
         Defaults to the last complete week. --at picks the period containing that time:
           --period day --at 2026-06-10T00:00:00Z
@@ -31,7 +28,6 @@ module RailsPulse
 
           print_period(data["period"] || {})
           print_attention(data["needs_attention"] || {})
-          print_recommendations(data["threshold_recommendations"] || [])
         end
       end
 
@@ -51,18 +47,6 @@ module RailsPulse
         items.each do |item|
           say "  #{item['severity'].to_s.upcase.ljust(8)} #{item['type'].to_s.ljust(5)} #{item['name']}"
           say "           #{item['reason']}"
-        end
-      end
-
-      def print_recommendations(recommendations)
-        say ""
-        say "Threshold recommendations"
-        return say("  none — the thresholds fit this period") if recommendations.empty?
-
-        recommendations.each do |rec|
-          say "  #{rec['title']}"
-          say "    #{rec['detail']}"
-          say "    #{rec['config_snippet']}"
         end
       end
     end

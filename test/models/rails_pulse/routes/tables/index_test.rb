@@ -67,6 +67,19 @@ module RailsPulse
           assert_includes first_result.attributes.keys, "success_count"
         end
 
+        # Calculation Tests
+
+        test "total_time is each summary's count times its average, summed" do
+          row = first_table_row
+          expected = RailsPulse::Summary
+            .where(summarizable_type: "RailsPulse::Route", summarizable_id: row.route_id, period_type: "day")
+            .where(period_start: @start_time...@end_time)
+            .sum { |summary| summary.count * summary.avg_duration.to_f }
+
+          assert_operator expected, :>, 0
+          assert_in_delta expected, row.total_time.to_f, 0.01
+        end
+
         test "groups by controller_action and path" do
           results = create_table
 
@@ -258,17 +271,24 @@ module RailsPulse
 
         # Sorting Tests
 
-        test "default sort is AVG p95_duration DESC" do
+        test "default sort is total time, largest first" do
+          totals = create_table.map { |row| row.total_time.to_f }
+
+          assert_operator totals.size, :>, 1, "Expected several routes in the fixture window"
+          assert_equal totals.sort.reverse, totals
+        end
+
+        test "sorts by total_time_sort ascending" do
           @ransack_query = RailsPulse::Summary.ransack({
             period_start_gteq: @start_time,
-            period_start_lt: @end_time
+            period_start_lt: @end_time,
+            s: "total_time_sort asc"
           })
-          # No explicit sort
 
-          results = create_table
+          totals = create_table.map { |row| row.total_time.to_f }
 
-          # Should be sorted by p95 descending
-          assert_kind_of ActiveRecord::Relation, results
+          assert_operator totals.size, :>, 1
+          assert_equal totals.sort, totals
         end
 
         test "sorts by avg_duration_sort" do

@@ -14,11 +14,10 @@ module RailsPulse
     #
     # Below that, "Suggestions" covers how the install is run rather than
     # whether it is current: SummaryJob or CleanupJob not running, hourly
-    # summaries kept too briefly, jobs not tracked, and route, query or job
-    # thresholds the last summarized day shows to be out of step with the
-    # app's traffic. Development and test environments rarely schedule
-    # either job, and a threshold is a judgement call, so these never change
-    # the exit status.
+    # summaries kept too briefly, jobs not tracked, and threshold settings
+    # left at the old defaults or deprecated. Development and test
+    # environments rarely schedule either job, so these never change the
+    # exit status.
     class StatusReporter
       # Hourly summaries back deployment comparisons and hour-precise change
       # points; below a week, last week's deploys can no longer be compared.
@@ -57,7 +56,7 @@ module RailsPulse
         print_retention
         print_cleanup
         print_jobs
-        print_threshold_recommendations
+        print_thresholds
         print_cloud
         print_actions
         print_suggestions
@@ -200,42 +199,30 @@ module RailsPulse
         return if dropped.zero?
 
         action "The writer dropped #{dropped} request(s) in the last hour. Raise config.async_queue_size or check database latency."
-        if config.detail_capture_settings.nil?
-          suggest "At sustained high traffic, config.store_full_details = { above_threshold: :slow } stores only slow requests, " \
-                  "requests with a slow query, errors and a sample in full while dashboards still count all traffic, " \
-                  "taking most of the load off the writer."
+        unless config.sampled_detail?
+          suggest "At sustained high traffic, config.store_full_details = :auto keeps up to #{config.full_details_per_hour} " \
+                  "requests per route an hour in full, errors and slow ones first, " \
+                  "while dashboards still count all traffic, taking most of the load off the writer."
         end
       rescue StandardError => e
         output.puts "Writer:     could not check (#{e.class}: #{e.message})"
       end
 
-      # A fixed threshold drifts out of date as the app's response times and
-      # traffic change; the share kept is how a host notices.
+      # What detail capture keeps and the most it can store, so a host can
+      # see storage is bounded however traffic grows.
       def print_detail_capture
-        settings = config.detail_capture_settings
-        return unless settings
+        return unless config.sampled_detail?
 
-        rate = RailsPulse::DetailCaptureRate.for
-        if rate.nil?
-          output.puts "Details:    no rate yet (it needs an hour SummaryJob has summarized with at least one folded request)"
-          return
-        end
-
-        output.puts "Details:    stored #{rate.share_label} of #{delimited(rate.total)} requests in full in the last day " \
-                    "(#{settings.description}; the rest were folded)"
-        return unless rate.high?
-
-        routes = RailsPulse::DetailCaptureRate.top_kept_routes_label
-        suggest "Full details were stored for #{rate.share_label} of requests in the last day, so little storage is saved. " \
-                "To store less, #{RailsPulse::DetailCaptureRate.retune_advice(settings)} in config/initializers/rails_pulse.rb." +
-                (routes ? " Routes keeping the most: #{routes}." : "")
+        routes = RailsPulse::Route.count
+        ceiling = routes * 24 * config.full_details_per_hour
+        output.puts "Details:    keeping #{config.full_details_description}; at most #{delimited(ceiling)} a day " \
+                    "per process across #{delimited(routes)} route(s), plus errors"
       rescue StandardError => e
         output.puts "Details:    could not check (#{e.class}: #{e.message})"
       end
 
       def detail_capture_label
-        settings = config.detail_capture_settings
-        settings ? "{ above_threshold: #{settings.threshold.inspect} } (#{settings.description})" : ":all"
+        config.sampled_detail? ? ":auto (#{config.full_details_per_hour} per route an hour)" : ":all"
       end
 
       def print_summaries
@@ -346,40 +333,41 @@ module RailsPulse
         output.puts "Jobs:       could not check (#{e.class}: #{e.message})"
       end
 
-      # Reads the latest day SummaryJob has summarized: a whole day evens out
-      # an hour's spikes, and the current day has no summary until it ends.
-      def print_threshold_recommendations
-        unless RailsPulse::SchemaCheck.current?
-          output.puts "Thresholds: (skipped — schema is behind)"
-          return
-        end
+      THRESHOLD_KINDS = { route: "routes", query: "queries", job: "jobs" }.freeze
 
-        day = RailsPulse::Summary.overall_requests.for_period_type("day").maximum(:period_start)
-        if day.nil?
-          output.puts "Thresholds: not checked yet (it needs a day SummaryJob has summarized)"
-          return
-        end
+      # Under :auto, how many subjects have enough history for lines of their
+      # own; the rest use the fixed defaults (decision 0025).
+      def print_thresholds
+        parts = THRESHOLD_KINDS.map do |kind, label|
+          next "#{label} fixed" unless RailsPulse::Thresholds.auto?(kind)
+          next "#{label} automatic" unless RailsPulse::SchemaCheck.current?
 
-        date = day.to_date.iso8601
-        check = RailsPulse::ConfigRecommendations.for_period(period_type: "day", period_start: day)
-        unless check.checked?
-          output.puts "Thresholds: too little traffic on #{date} to check (needs #{RailsPulse::ConfigRecommendations::MINIMUM_ROWS} " \
-                      "summarized routes, queries or jobs)"
-          return
+          model = "RailsPulse::#{kind.to_s.classify}".constantize
+          trusted = model.where.not(baseline_p95_duration: nil)
+            .where(baseline_periods: RailsPulse::Thresholds::MIN_BASELINE_PERIODS..)
+            .where(baseline_sample_count: RailsPulse::Thresholds::MIN_BASELINE_SAMPLES..)
+            .count
+          "#{label} automatic (#{delimited(trusted)} of #{delimited(model.count)} with their own lines)"
         end
-
-        recommendations = check.to_recommendations
-        if recommendations.empty?
-          output.puts "Thresholds: fit #{date}'s traffic"
-          return
-        end
-
-        output.puts "Thresholds: #{recommendations.size} change(s) suggested from #{date}'s traffic"
-        recommendations.each do |rec|
-          suggest "#{rec[:title]}: #{rec[:detail]} In config/initializers/rails_pulse.rb: #{rec[:config_snippet]}"
-        end
+        output.puts "Thresholds: #{parts.join(', ')}"
+        suggest_threshold_cleanup
       rescue StandardError => e
         output.puts "Thresholds: could not check (#{e.class}: #{e.message})"
+      end
+
+      def suggest_threshold_cleanup
+        at_defaults = config.thresholds_at_previous_defaults
+        if at_defaults.any?
+          names = at_defaults.map { |name| "config.#{name}" }.to_sentence
+          suggest "#{names} in config/initializers/rails_pulse.rb #{at_defaults.size == 1 ? 'matches' : 'match'} the old " \
+                  "fixed defaults, so Rails Pulse reads #{at_defaults.size == 1 ? 'it' : 'them'} as :auto. " \
+                  "rails generate rails_pulse:upgrade comments them out; set different values to keep fixed lines."
+        end
+
+        return unless config.request_thresholds
+
+        suggest "config.request_thresholds is deprecated and will be removed in the next release: route_thresholds now " \
+                "judges individual requests too. Move its values into route_thresholds, or remove it for automatic lines."
       end
 
       # Reported, never an action: a Cloud outage or a refused key must not

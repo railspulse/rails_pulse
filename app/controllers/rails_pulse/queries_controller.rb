@@ -106,10 +106,8 @@ module RailsPulse
     end
 
     def default_table_sort
-      "period_start desc"
+      show_action? ? "period_start desc" : "total_time_sort desc"
     end
-
-    def duration_range_type = :query
 
     # Query-text filters (normalized_sql_cont, _eq, ...) read rails_pulse_queries,
     # which only the index table joins. The charts and the show page's table
@@ -121,9 +119,6 @@ module RailsPulse
     def build_show_table_ransack_params(ransack_params)
       super(ransack_params.except(*chart_filter_exclusions))
     end
-
-    # Queries::Tables::Index handles index-page sorting; only apply ransack sort on show.
-    def apply_ransack_sort? = show_action?
 
     def build_table_results
       if show_action?

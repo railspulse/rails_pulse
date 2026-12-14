@@ -156,30 +156,5 @@ module RailsPulse
       job.destroy!
       assert_nothing_raised { job.apply_run!(run) }
     end
-
-    test "performance_status respects thresholds" do
-      job = Job.create!(name: "ThresholdJob", avg_duration: 0, queue_name: "default")
-      original_thresholds = RailsPulse.configuration.job_thresholds.dup
-
-      RailsPulse.configuration.job_thresholds = { slow: 100, very_slow: 500, critical: 1000 }
-
-      job.update!(avg_duration: 50)
-
-      assert_equal :fast, job.performance_status
-
-      job.update!(avg_duration: 200)
-
-      assert_equal :slow, job.performance_status
-
-      job.update!(avg_duration: 700)
-
-      assert_equal :very_slow, job.performance_status
-
-      job.update!(avg_duration: 1_500)
-
-      assert_equal :critical, job.performance_status
-    ensure
-      RailsPulse.configuration.job_thresholds = original_thresholds
-    end
   end
 end

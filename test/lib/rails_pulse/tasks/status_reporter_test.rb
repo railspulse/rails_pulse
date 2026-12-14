@@ -65,6 +65,16 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Action needed:.*dropped 7 request\(s\) in the last hour. Raise config.async_queue_size/m, @output.string)
   end
 
+  test "dropped requests under :all suggest :auto to take load off the writer" do
+    travel_to_heartbeat_fixtures
+    assume_clean_install
+    rails_pulse_events(:web_two_latest).update!(value: 7)
+
+    with_config(store_full_details: :all) { report }
+
+    assert_match(/Suggestions:.*config.store_full_details = :auto keeps up to 60 requests per route an hour/m, @output.string)
+  end
+
   test "schema drift is reported with the upgrade commands and fails the report" do
     assume_clean_install
     RailsPulse::SchemaCheck.stubs(:expected_schema).returns("rails_pulse_routes" => %w[http_methods ghost])
@@ -270,7 +280,7 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Jobs:       tracked, \d+ job class\(es\) recorded/, @output.string)
   end
 
-  test "detail capture off prints no capture rate" do
+  test "detail capture under :all prints no Details line" do
     assume_clean_install
 
     with_config(store_full_details: :all) { report }
@@ -278,34 +288,14 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_not_includes @output.string, "Details:"
   end
 
-  test "detail capture with nothing folded yet has no rate" do
+  test "detail capture under :auto says what it keeps and the most it can store a day" do
     assume_clean_install
-    RailsPulse::Rollup.delete_all
+    routes = RailsPulse::Route.count
 
-    with_config(store_full_details: { above_threshold: :slow }) { report }
+    with_config(store_full_details: :auto, full_details_per_hour: 10) { assert report }
 
-    assert_includes @output.string, "Details:    no rate yet"
-  end
-
-  test "detail capture reports the share of the last day it kept" do
-    assume_clean_install
-    capture_hour(total: 2000, folded: 1900)
-
-    with_config(store_full_details: { above_threshold: :slow }) { assert report }
-
-    assert_includes @output.string, "Details:    stored 5% of 2,000 requests in full in the last day"
-    assert_not_includes @output.string, "saves little storage"
-  end
-
-  test "detail capture keeping over a quarter of requests is a suggestion naming the settings and routes" do
-    assume_clean_install
-    route = rails_pulse_routes(:api_users)
-    capture_hour(total: 1000, folded: 400, route: route)
-
-    with_config(store_full_details: { above_threshold: :slow, sample_rate_below: 0.05 }) { assert report }
-
-    assert_includes @output.string, "Details:    stored 60% of 1,000 requests in full"
-    assert_match(/Suggestions:.*Full details were stored for 60% of requests in the last day, so little storage is saved. To store less, raise request_thresholds\[:slow\] \(700ms now\) or query_thresholds\[:slow\] \(100ms now\), set store_full_details\[:above_threshold\] to a higher threshold, or lower store_full_details\[:sample_rate_below\] \(5% now\).*Routes keeping the most: \/api\/users \(600 of 1,000\)/m, @output.string)
+    assert_includes @output.string, "Details:    keeping up to 10 requests per route an hour, errors and slow ones first; " \
+                                    "at most #{(routes * 240).to_fs(:delimited)} a day per process across #{routes} route(s), plus errors"
   end
 
   test "suggestions follow the OK line and do not fail the report" do
@@ -317,81 +307,33 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_operator @output.string.index("OK — nothing to do."), :<, @output.string.index("Suggestions:")
   end
 
-  test "thresholds the last summarized day finds out of step are suggestions with the snippet to paste" do
+  test "automatic thresholds report how many subjects have lines of their own" do
     assume_clean_install
-    clear_day_summaries
-    yesterday = 1.day.ago.beginning_of_day
-    summarize_day(2.days.ago.beginning_of_day, [ 100, 100, 100 ])
-    summarize_day(yesterday, [ 900, 900, 900 ])
+    rails_pulse_routes(:api_users).update_columns(baseline_p95_duration: 120.0, baseline_periods: 5, baseline_sample_count: 500)
 
-    assert report
-    assert_includes @output.string, "Thresholds: 2 change(s) suggested from #{yesterday.to_date.iso8601}'s traffic"
-    assert_match(/Suggestions:.*Route slow threshold may be too low: 3 of 3 sampled routes exceeded the 500ms slow threshold.* In config\/initializers\/rails_pulse.rb: config.route_thresholds = \{ slow: 750, very_slow: 1500, critical: 3000 \}/m, @output.string)
+    with_config(route_thresholds: :auto, query_thresholds: { slow: 50 }) { assert report }
+
+    assert_includes @output.string,
+                    "Thresholds: routes automatic (1 of #{RailsPulse::Route.count} with their own lines), queries fixed"
+  end
+
+  test "thresholds left at the old defaults are suggested for removal and do not fail the report" do
+    assume_clean_install
+
+    with_config(route_thresholds: { slow: 500, very_slow: 1500, critical: 3000 },
+                job_thresholds: { slow: 5_000, very_slow: 30_000, critical: 60_000 }) { assert report }
+
+    assert_match(/Suggestions:.*config\.route_thresholds and config\.job_thresholds in config\/initializers\/rails_pulse\.rb match the old fixed defaults, so Rails Pulse reads them as :auto/m,
+                 @output.string)
     assert_includes @output.string, "OK — nothing to do."
-    assert_not_includes @output.string, "Action needed"
   end
 
-  test "job thresholds out of step are suggested" do
+  test "a deprecated request_thresholds is suggested for removal" do
     assume_clean_install
-    clear_day_summaries
-    jobs = 3.times.map { |i| RailsPulse::Job.create!(name: "StatusReporterJob#{i}") }
-    summarize_day(1.day.ago.beginning_of_day, [ 8_000, 8_000, 8_000 ], subjects: jobs)
 
-    assert report
-    assert_match(/Suggestions:.*Job slow threshold may be too low.*config.job_thresholds = \{ slow: 7500, very_slow: 30000, critical: 60000 \}/m, @output.string)
-  end
+    with_config(request_thresholds: { slow: 800, very_slow: 2000, critical: 4000 }) { assert report }
 
-  test "thresholds that fit the last summarized day suggest nothing" do
-    assume_clean_install
-    clear_day_summaries
-    # 1 of 3 past slow; 1600ms is past critical / 2
-    summarize_day(1.day.ago.beginning_of_day, [ 1600, 100, 100 ])
-
-    assert report
-    assert_includes @output.string, "Thresholds: fit #{1.day.ago.to_date.iso8601}'s traffic"
-    assert_not_includes @output.string, "threshold may be"
-  end
-
-  test "a summarized day with too little traffic is not reported as fitting" do
-    assume_clean_install
-    clear_day_summaries
-    # SummaryJob writes the overall row even for an empty day; two routes are below the minimum
-    summarize_day(1.day.ago.beginning_of_day, [ 900, 900 ])
-
-    assert report
-    assert_includes @output.string, "Thresholds: too little traffic on #{1.day.ago.to_date.iso8601} to check"
-    assert_not_includes @output.string, "Thresholds: fit"
-    assert_not_includes @output.string, "threshold may be"
-  end
-
-  test "an empty summarized day is not reported as fitting" do
-    assume_clean_install
-    clear_day_summaries
-    summarize_day(1.day.ago.beginning_of_day, [])
-
-    assert report
-    assert_includes @output.string, "Thresholds: too little traffic on"
-    assert_not_includes @output.string, "Thresholds: fit"
-  end
-
-  test "no summarized day leaves the thresholds unchecked" do
-    assume_clean_install
-    clear_day_summaries
-
-    assert report
-    assert_includes @output.string, "Thresholds: not checked yet"
-    assert_not_includes @output.string, "threshold may be"
-  end
-
-  test "a threshold check that raises is reported and does not stop the report" do
-    assume_clean_install
-    clear_day_summaries
-    summarize_day(1.day.ago.beginning_of_day, [ 900, 900, 900 ])
-    RailsPulse::ConfigRecommendations.stubs(:for_period).raises(ActiveRecord::StatementInvalid, "boom")
-
-    assert report
-    assert_includes @output.string, "Thresholds: could not check (ActiveRecord::StatementInvalid: boom)"
-    assert_includes @output.string, "Cloud:"
+    assert_match(/Suggestions:.*config\.request_thresholds is deprecated/m, @output.string)
   end
 
   test "Cloud is reported off until the key and application are set" do
@@ -468,23 +410,6 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     original.each { |key, value| RailsPulse.configuration.public_send("#{key}=", value) }
   end
 
-  def clear_day_summaries
-    RailsPulse::Summary.where(period_type: "day").delete_all
-  end
-
-  # A day as SummaryJob leaves it: the overall request row, plus one day
-  # summary per P95 on each subject (fixture routes unless given).
-  def summarize_day(start, p95s, subjects: RailsPulse::Route.order(:id).limit(p95s.size))
-    RailsPulse::Summary.create!(
-      summarizable_type: "RailsPulse::Request", summarizable_id: 0, period_type: "day",
-      period_start: start, period_end: start.end_of_day, count: 0
-    )
-    subjects.zip(p95s).each do |subject, p95|
-      RailsPulse::Summary.create!(summarizable: subject, period_type: "day", period_start: start, period_end: start.end_of_day,
-                                  count: 100, avg_duration: p95 / 2, p95_duration: p95)
-    end
-  end
-
   def overall_hours(*times)
     RailsPulse::Summary.overall_requests.where(period_type: "hour").delete_all
     times.each do |time|
@@ -498,16 +423,6 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
 
   # One summarized hour in which detail capture folded `folded` of `total`
   # requests, all on `route`
-  def capture_hour(total:, folded:, route: rails_pulse_routes(:api_users))
-    start = 1.hour.ago.beginning_of_hour
-    RailsPulse::Summary.where(period_type: "hour", period_start: start).delete_all
-    RailsPulse::Rollup.delete_all
-    [ { summarizable_type: "RailsPulse::Request", summarizable_id: 0 }, { summarizable: route } ].each do |subject|
-      RailsPulse::Summary.create!(**subject, period_type: "hour", period_start: start, period_end: start.end_of_hour, count: total)
-    end
-    RailsPulse::Rollup.create!(rollupable: route, period_start: start, writer_id: "web-1", count: folded)
-  end
-
   def cleanup_run(at, deleted: 0, failed_stages: [])
     RailsPulse::CleanupRun.events.delete_all
     RailsPulse::CleanupRun.record!(

@@ -10,6 +10,7 @@ module RailsPulse
     include IconHelper
     include RouteHelper
     include StatusHelper
+    include ThresholdsHelper
     include TableHelper
     include TagsHelper
 

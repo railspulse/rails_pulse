@@ -116,13 +116,7 @@
         <% else %>
           <%= detail_capture[:settings_label].upcase_first %>
           <br>
-          <span class="text-subtle">
-            <% if (rate = detail_capture[:rate]) %>
-              Stored <%= rate.share_label %> of the last day's <%= number_with_delimiter(rate.total) %> requests in full
-            <% else %>
-              Share kept appears once SummaryJob has summarized an hour with folded requests
-            <% end %>
-          </span>
+          <span class="text-subtle">The rest are counted in charts and totals but not stored</span>
         <% end %>
       </dd>
     </dl>

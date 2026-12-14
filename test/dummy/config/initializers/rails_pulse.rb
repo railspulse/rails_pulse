@@ -15,13 +15,11 @@ RailsPulse.configure do |config|
   # Opt-in API access for local CLI/MCP testing
   config.api_token = ENV["RAILS_PULSE_API_TOKEN"] if ENV["RAILS_PULSE_API_TOKEN"].present?
 
-  # Try storing only some full details locally:
-  # STORE_FULL_DETAILS_ABOVE=slow [STORE_FULL_DETAILS_SAMPLE_RATE=0.2] bin/rails server
-  if ENV["STORE_FULL_DETAILS_ABOVE"].present?
-    config.store_full_details = {
-      above_threshold: ENV["STORE_FULL_DETAILS_ABOVE"].to_sym,
-      sample_rate_below: ENV.fetch("STORE_FULL_DETAILS_SAMPLE_RATE", "0.01").to_f
-    }
+  # Try keeping only some full details locally (development defaults to :all):
+  # STORE_FULL_DETAILS=auto [FULL_DETAILS_PER_HOUR=6] bin/rails server
+  if ENV["STORE_FULL_DETAILS"].present?
+    config.store_full_details = ENV["STORE_FULL_DETAILS"]
+    config.full_details_per_hour = ENV.fetch("FULL_DETAILS_PER_HOUR", "60").to_i
   end
 
   # ====================================================================================================
@@ -35,29 +33,12 @@ RailsPulse.configure do |config|
   # ====================================================================================================
   #                                               THRESHOLDS
   # ====================================================================================================
-  # These thresholds are used to determine if a route, request, or query is slow, very slow, or critical.
-  # Values are in milliseconds (ms). Adjust these based on your application's performance requirements.
-
-  # Thresholds for an individual route
-  config.route_thresholds = {
-    slow:      500,
-    very_slow: 1500,
-    critical:  3000
-  }
-
-  # Thresholds for an individual request
-  config.request_thresholds = {
-    slow:      700,
-    very_slow: 2000,
-    critical:  4000
-  }
-
-  # Thresholds for an individual database query
-  config.query_thresholds = {
-    slow:      100,
-    very_slow: 500,
-    critical:  1000
-  }
+  # By default (:auto) each route, query and job is judged against its own normal: slow above
+  # its usual P95 (from config.baseline_window of history), very slow at twice that and
+  # critical at four times. Until it has three days and 100 samples of history it uses fixed defaults.
+  # Set a hash of milliseconds to use the same lines for every route, query or job instead.
+  # config.route_thresholds = :auto   # or { slow: 500, very_slow: 1500, critical: 3000 }
+  # config.query_thresholds = :auto   # or { slow: 100, very_slow: 500, critical: 1000 }
 
   # ====================================================================================================
   #                                               FILTERING
@@ -157,12 +138,8 @@ RailsPulse.configure do |config|
   config.track_exceptions = true
   config.capture_exception_params = true
 
-  # Thresholds for job execution times (in milliseconds)
-  config.job_thresholds = {
-    slow:      5_000,   # 5 seconds
-    very_slow: 30_000,  # 30 seconds
-    critical:  60_000   # 1 minute
-  }
+  # Thresholds for job execution times: :auto, like routes and queries, or milliseconds
+  # config.job_thresholds = :auto   # or { slow: 5_000, very_slow: 30_000, critical: 60_000 }
 
   # Job classes to ignore from tracking (by class name)
   # Examples:

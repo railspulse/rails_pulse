@@ -114,33 +114,28 @@ module RailsPulse
       end
     end
 
-    def duration_options(type = :route)
-      thresholds = RailsPulse.configuration.public_send("#{type}_thresholds")
+    AUTO_LINE_LABELS = { slow: "≥ usual P95", very_slow: "≥ 2× usual P95", critical: "≥ 4× usual P95" }.freeze
 
-      first_label = "All #{type.to_s.humanize.pluralize}"
-
-      [
-        [ first_label, :all ],
-        [ "Slow (≥ #{thresholds[:slow]}ms)", :slow ],
-        [ "Very Slow (≥ #{thresholds[:very_slow]}ms)", :very_slow ],
-        [ "Critical (≥ #{thresholds[:critical]}ms)", :critical ]
-      ]
-    end
-
-    def duration_threshold_filter_options(type = :route)
-      thresholds = RailsPulse.configuration.public_send("#{type}_thresholds")
-
-      all_label =
-        case type
-        when :job then "All Job Runs"
-        else "All #{type.to_s.humanize.pluralize}"
+    # Options for a duration filter. The values are line names; each row
+    # is then compared with its own subject's lines. A label shows the
+    # milliseconds when one set of lines applies to every row: fixed
+    # thresholds, or a show page's own `subject`. type is :route, :request,
+    # :query or :job.
+    def duration_options(type = :route, subject: nil)
+      kind = type == :request ? :route : type
+      lines =
+        if !RailsPulse::Thresholds.auto?(kind) || subject
+          type == :request ? RailsPulse::Thresholds.request_lines(subject) : RailsPulse::Thresholds.lines(kind, subject)
         end
 
-      threshold_options = thresholds.map do |name, value|
-        [ "#{name.to_s.humanize} (≥ #{value}ms)", value ]
-      end.sort_by { |_, value| value }
-
-      [ [ all_label, nil ] ] + threshold_options
+      first_label = type == :job && subject ? "All Job Runs" : "All #{type.to_s.humanize.pluralize}"
+      [
+        [ first_label, :all ],
+        *RailsPulse::Thresholds::LINES.map do |name|
+          line = lines ? "≥ #{lines[name].round}ms" : AUTO_LINE_LABELS.fetch(name)
+          [ "#{name.to_s.titleize} (#{line})", name ]
+        end
+      ]
     end
   end
 end

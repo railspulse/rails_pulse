@@ -240,10 +240,59 @@ module RailsPulse
         yield(relation.group(column)).each_with_object({}) do |(time, value), buckets|
           next if time.nil? || value.nil?
 
-          local = time.in_time_zone
-          key = period_type_hours? ? local.beginning_of_hour : local.to_date
+          key = period_bucket(time)
           buckets[key] = (buckets[key] || 0) + value
         end
+      end
+
+      def period_bucket(time)
+        local = time.in_time_zone
+        period_type_hours? ? local.beginning_of_hour : local.to_date
+      end
+
+      # The P95 of every duration the summary rows in `relation` describe.
+      # Percentiles of several periods or subjects cannot be averaged, even
+      # weighted by volume: the slow tail is not spread evenly, so the average
+      # comes out low. Their histograms can be added instead, as
+      # WindowDistribution and BaselineBuilder do. nil when a row with traffic
+      # has no histogram (summarized before histograms were stored); the
+      # caller then keeps the weighted average.
+      def merged_p95(relation)
+        p95_of(relation.where(count: 1..).pluck(*P95_COLUMNS))
+      end
+
+      # merged_p95 for each sparkline bucket. A bucket holding a row without
+      # a histogram is left out, so the caller's weighted average stands.
+      def merged_p95_by_period(relation)
+        relation.where(count: 1..).pluck(:period_start, *P95_COLUMNS)
+          .group_by { |time, *| period_bucket(time) }
+          .each_with_object({}) do |(bucket, rows), values|
+            value = p95_of(rows.map { |row| row.drop(1) })
+            values[bucket] = value if value
+          end
+      end
+
+      P95_COLUMNS = %w[p95_duration histogram min_duration max_duration]
+        .map { |column| Arel.sql("rails_pulse_summaries.#{column}") }.freeze
+
+      # A single row's own P95 is exact; several are merged and clamped to
+      # their exact minimum and maximum.
+      def p95_of(rows)
+        return if rows.empty?
+        return rows.first.first&.to_f if rows.one?
+
+        histogram = RailsPulse::DurationHistogram.new
+        rows.each do |_p95, json, _min, _max|
+          return nil if json.nil?
+
+          histogram.merge!(RailsPulse::DurationHistogram.load(json).counts)
+        end
+        return if histogram.empty?
+
+        value = RailsPulse::DurationHistogram.percentile(counts: histogram.counts, exact_sorted: [], percentile: 0.95)
+        min = rows.filter_map { |row| row[2]&.to_f }.min
+        max = rows.filter_map { |row| row[3]&.to_f }.max
+        value && min && max ? value.clamp(min, max) : value
       end
 
       def period_date_range

@@ -54,10 +54,7 @@ module RailsPulse
         )
       end
 
-      # Only add duration filter if we have a meaningful threshold
-      if @time_range&.start_duration && @time_range.start_duration > 0
-        base_params[:avg_duration_gteq] = @time_range.start_duration
-      end
+      base_params[:performance_status_gteq] = @time_range.min_performance_status if @time_range&.min_performance_status
       base_params
     end
 
@@ -72,18 +69,10 @@ module RailsPulse
         )
       end
 
-      start_duration = @time_range&.start_duration
-      # Duration filter - convert symbol to numeric threshold or use start_duration
-      if params[:duration_gteq].present?
-        # If it's a symbol like :slow, convert it to the numeric threshold
-        if params[:duration_gteq].to_s.in?(%w[slow very_slow critical])
-          params[:duration_gteq] = start_duration
-        end
-        # else: it's already a number, keep it as is
-      elsif start_duration && start_duration > 0
-        # No duration_gteq param, use start_duration from @time_range
-        params[:duration_gteq] = start_duration
-      end
+      # A line name compares each request with its own route's lines; a
+      # number in duration_gteq is kept as a plain minimum.
+      params.delete(:duration_gteq) if RailsPulse::Thresholds.status_number(params[:duration_gteq])
+      params[:performance_status_gteq] = @time_range.min_performance_status if @time_range&.min_performance_status
 
       # Min response size filter - input is in KB, convert to bytes for the column
       min_size_kb = self.params[:min_size_kb].to_i

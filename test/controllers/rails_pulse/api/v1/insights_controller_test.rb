@@ -32,12 +32,12 @@ module RailsPulse
           assert_response :unauthorized
         end
 
-        test "returns the period, thresholds, needs attention and recommendations" do
+        test "returns the period, thresholds and needs attention" do
           body = get_insights
 
           assert_response :success
-          assert_equal %w[period thresholds needs_attention threshold_recommendations], body.keys
-          assert_equal({ "slow" => 500, "very_slow" => 1500, "critical" => 3000 }, body["thresholds"]["routes"])
+          assert_equal %w[period thresholds needs_attention], body.keys
+          assert_equal "auto", body["thresholds"]["routes"]
           assert_equal 0, body["needs_attention"]["total"]
         end
 
@@ -60,12 +60,10 @@ module RailsPulse
           assert_includes item["reason"], "exceeds 3000ms threshold"
         end
 
-        test "recommends threshold changes from the period's slowest routes" do
-          %i[api_users api_posts api_test].each { |name| summary(rails_pulse_routes(name), p95: 700.0) }
-          recs = get_insights["threshold_recommendations"]
+        test "thresholds echo a fixed hash as milliseconds" do
+          body = with_configuration(route_thresholds: { slow: 400, very_slow: 1500, critical: 3000 }) { get_insights }
 
-          assert_includes recs.map { |r| r["title"] }, "Route slow threshold may be too low"
-          assert recs.all? { |r| r["config_snippet"].start_with?("config.") }
+          assert_equal({ "slow" => 400, "very_slow" => 1500, "critical" => 3000 }, body["thresholds"]["routes"])
         end
 
         test "summarized is true once SummaryJob has written the period's overall row" do

@@ -10,8 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The dashboard now says when cleanup itself has stopped, based on the last recorded cleanup run: a warning when `RailsPulse::CleanupJob` has never run with requests past retention or when its last run is over two days old, and a critical item when the last run failed. The Storage page's Cleanup panel also shows when cleanup last ran and what it deleted. (#358)
-- `rails rails_pulse:status` now closes with threshold suggestions, each with an initializer line to paste, when the last summarized day shows route, query or job thresholds that are too noisy or never fire. They are advice only and never change the exit status (#385).
-- Threshold recommendations (the status task, the insights API, `rails-pulse insights` and the MCP tool) now cover `job_thresholds` as well as routes and queries.
+- The Routes, Queries and Jobs tables have a Total time column (how often each ran times how long it took) and sort by it by default, so what costs the most overall comes first rather than what is slowest on a single visit (#397).
 - `config.default_disabled_tags` (for example `["ignored"]`) hides the listed tags in every dashboard session until a user switches them back on in Global Filters, so tagged noise stays hidden across logins and for the whole team (#331).
 - Summaries now record the P90 duration of each route, query and job alongside P50, P95 and P99, ready for automatic thresholds (#385). Upgrading adds a column, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until it exists.
 - Each route, query and job now stores a baseline of its normal P50, P90 and P95 over `config.baseline_window`, rebuilt daily by `RailsPulse::SummaryJob`, ready for automatic thresholds (#385). Upgrading adds columns, so run `rails generate rails_pulse:upgrade && rails db:migrate`; tracking pauses until they exist.
@@ -23,15 +22,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `route_thresholds`, `query_thresholds` and `job_thresholds` now default to `:auto`: each route, query and job is slow above its own usual P95 (from its baseline), very slow at twice that and critical at four times, so a report and an API call no longer share one line. Until a subject has three days and 100 samples of history it uses the old fixed defaults, and a threshold hash in the initializer still applies one set of lines to everything (#385).
+- Under `:auto` thresholds, Needs Attention, the dashboard health summary and `GET insights` warn when a route, query or job's P95 reaches twice its usual and call it critical at four times, and say how far past its usual it is, so a report that is always slow is not listed while an API call that doubled is (#385).
+- A `route_thresholds`, `query_thresholds` or `job_thresholds` hash with exactly the old template values is read as `:auto`, since it was never chosen. `rails generate rails_pulse:upgrade` comments such blocks out, and `rails rails_pulse:status` says which ones it found. To keep fixed lines, set any other values (#385).
+- A route, query or job page states its slow, very slow and critical lines and where they come from, and Needs Attention says under its title that a route is listed at twice its usual P95, so a single request can be slow while its route is not listed (#385).
+- The duration filters ("Slow", "Very slow", "Critical") compare each request, query or job run with its own route's, query's or job's lines, and a route, query or job page shows its lines in milliseconds (#385).
+- `config.store_full_details` now defaults to `:auto` outside development: each route keeps up to `config.full_details_per_hour` (60) requests an hour in full, errors and slow ones first, so stored detail stays flat as traffic grows while every chart and total still counts all traffic. Set `:all` to keep every request (#385).
+- `config.store_full_details` no longer takes the pre-release `{ above_threshold:, sample_rate_below: }` hash; setting one raises at boot with a pointer to `:auto`. The capture-rate warnings that tuned it are gone (#385).
 - Daily, weekly and monthly P50 to P99 on the dashboard now describe the whole period's distribution, to within about 5%, instead of averaging each hour's percentile. Periods summarized before upgrading keep their averaged values.
 - The Requests list now follows the time range selected in the header, like every other list, instead of always showing the most recent requests.
 - Navigation moves from the top bar into a left sidebar that can be collapsed to icons; the collapsed state is remembered per browser and restored without a flash on load.
 - The dashboard now opens with a status panel that says whether anything needs attention and which areas are affected, with the Needs Attention list directly beneath it and Deployments and Storage in a side column.
 - The dark theme is a warm charcoal instead of neutral grey, the theme toggle is labelled "Dark mode" or "Light mode" for the mode it switches to, and metric comparisons read "vs previous 7 days".
+- Removed the threshold suggestions from `GET insights` (`threshold_recommendations`), `rails-pulse insights` and the `rails_pulse_insights` MCP tool: automatic thresholds fit each route, query and job on their own (#385).
 - Dropped the `css-zero` development dependency: the base stylesheets and controllers that started from it are now maintained in the gem with their MIT attribution (#454). Gem development only; the built dashboard CSS is unchanged.
+
+### Deprecated
+
+- `config.request_thresholds`: `route_thresholds` now judges individual requests too. A custom value still applies to requests while `route_thresholds` is a hash, logs a warning at boot, and will be removed in the next release (#385).
 
 ### Fixed
 
+- The P95 cards on the dashboard and the Routes, Queries and Jobs pages now show the P95 of every request in the window, to within about 5%, instead of an average of each period's P95, which read low when slow requests clustered in some routes or days.
 - On phones and tablets, request and job run pages no longer split names mid-word, run the last two trace axis labels together, or squeeze the operations timeline to a sliver.
 - The JSON API's controller action filters (`route` on queries and requests, `search` and `controller_action` on routes) now accept a Ruby controller name such as `Api::V1::ClientsController#search` as well as the recorded `api/v1/clients#search`, so the CLI and MCP tools find an endpoint by the name it has in the code (#480).
 - A request whose path is longer than 255 characters is now tracked on MySQL instead of being dropped with a "Data too long" error; the stored path, and the request URL stored with an exception, are cut to 255 characters, so long paths sharing that prefix group into one route (#446).

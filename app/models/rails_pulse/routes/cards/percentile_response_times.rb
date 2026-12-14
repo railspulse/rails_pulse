@@ -17,8 +17,7 @@ module RailsPulse
           ).take
 
           # Calculate metrics from single query result
-          current_period_p95 = metrics&.current_p95 || 0
-          previous_period_p95 = metrics&.previous_p95 || 0
+          current_period_p95 = merged_p95(base_query.where(period_start: current_window_start..)) || metrics&.current_p95 || 0
           current_count = metrics&.current_count.to_i
           p95_response_time = current_period_p95.round(0)
 
@@ -31,6 +30,7 @@ module RailsPulse
           if baseline
             trend_icon, trend_amount, trend_caption = baseline
           elsif show_trend?
+            previous_period_p95 = merged_p95(base_query.where(period_start: range_start...current_window_start)) || metrics&.previous_p95 || 0
             trend_icon, trend_amount = has_data ? trend_for(current_period_p95, previous_period_p95) : [ "move-right", "—" ]
           end
 
@@ -39,11 +39,12 @@ module RailsPulse
           weighted_sums = group_sparkline_by_period(sparkline_query, "p95_duration * count")
           period_counts = group_sparkline_by_period(sparkline_query, :count)
 
-          # Calculate weighted averages for each period
+          # Weighted averages stand only for periods without histograms
           averages_by_period = weighted_sums.each_with_object({}) do |(period, weighted), hash|
             count = period_counts[period].to_i
             hash[period] = count > 0 ? (weighted.to_f / count).round(0) : 0
           end
+          averages_by_period.merge!(merged_p95_by_period(sparkline_query).transform_values(&:round))
 
           # Use base class sparkline generation (handles hour vs day automatically)
           sparkline_data = sparkline_from(averages_by_period)
@@ -60,7 +61,7 @@ module RailsPulse
             trend_text: trend_caption || (show_trend? ? comparison_period_text : nil),
             period_stat: has_data ? "Across #{format_number(current_count)} requests" : period_date_range,
             help_heading: "P95 Response Time",
-            help_text: "The 95th percentile response time — 95% of requests are faster than this. Weighted by request volume across all routes. A rising P95 indicates increasing slowness affecting your users."
+            help_text: "The 95th percentile response time — 95% of requests in the window are faster than this, across every route shown. A rising P95 indicates increasing slowness affecting your users."
           }
         end
       end

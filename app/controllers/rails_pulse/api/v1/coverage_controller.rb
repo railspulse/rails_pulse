@@ -22,7 +22,7 @@ module RailsPulse
             collection: collection
           }
           # Raw request counts cover only captured requests under detail capture
-          payload[:sampled_detail] = true if RailsPulse.configuration.detail_capture_settings
+          payload[:sampled_detail] = true if RailsPulse.configuration.sampled_detail?
           render json: payload
         end
 

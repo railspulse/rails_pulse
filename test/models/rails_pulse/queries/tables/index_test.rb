@@ -17,10 +17,10 @@ module RailsPulse
         end
 
         # Helper method to create table service
-        def create_table(disabled_tags: [], show_non_tagged: true, **options)
+        def create_table(period_type: :day, disabled_tags: [], show_non_tagged: true, **options)
           RailsPulse::Queries::Tables::Index.new(
             ransack_query: @ransack_query,
-            period_type: :day,
+            period_type: period_type,
             params: @params,
             disabled_tags: disabled_tags,
             show_non_tagged: show_non_tagged,
@@ -67,7 +67,7 @@ module RailsPulse
             first_result = results.first
 
             assert_includes first_result.attributes.keys, "execution_count"
-            assert_includes first_result.attributes.keys, "total_time_consumed"
+            assert_includes first_result.attributes.keys, "total_time"
           end
         end
 
@@ -150,14 +150,17 @@ module RailsPulse
           end
         end
 
-        test "total_time_consumed is SUM of total_duration" do
-          results = create_table
+        test "total_time is each summary's count times its average, summed" do
+          row = create_table.first
 
-          if results.any?
-            result = results.first
+          assert row, "Expected query summary fixtures within the test time range"
+          expected = RailsPulse::Summary
+            .where(summarizable_type: "RailsPulse::Query", summarizable_id: row.query_id, period_type: "day")
+            .where(period_start: @start_time...@end_time)
+            .sum { |summary| summary.count * summary.avg_duration.to_f }
 
-            assert result.total_time_consumed.nil? || result.total_time_consumed.is_a?(Numeric)
-          end
+          assert_operator expected, :>, 0
+          assert_in_delta expected, row.total_time.to_f, 0.01
         end
 
         test "uses NULLIF to prevent division by zero" do
@@ -291,17 +294,37 @@ module RailsPulse
 
         # Sorting Tests
 
-        test "default sort is AVG p95_duration DESC" do
+        test "default sort is total time, largest first" do
+          totals = create_table(period_type: :hour).map { |row| row.total_time.to_f }
+
+          assert_operator totals.size, :>, 1, "Expected several queries in the fixture window"
+          assert_equal totals.sort.reverse, totals
+        end
+
+        test "sorts by total_time_sort ascending" do
           @ransack_query = RailsPulse::Summary.ransack({
             period_start_gteq: @start_time,
-            period_start_lt: @end_time
+            period_start_lt: @end_time,
+            s: "total_time_sort asc"
           })
-          # No explicit sort
 
-          results = create_table
+          totals = create_table(period_type: :hour).map { |row| row.total_time.to_f }
 
-          # Should be sorted by p95 descending
-          assert_kind_of ActiveRecord::Relation, results
+          assert_operator totals.size, :>, 1
+          assert_equal totals.sort, totals
+        end
+
+        test "sorts by total_time_consumed_sort, the older name" do
+          @ransack_query = RailsPulse::Summary.ransack({
+            period_start_gteq: @start_time,
+            period_start_lt: @end_time,
+            s: "total_time_consumed_sort asc"
+          })
+
+          totals = create_table(period_type: :hour).map { |row| row.total_time.to_f }
+
+          assert_operator totals.size, :>, 1
+          assert_equal totals.sort, totals
         end
 
         test "sorts by avg_duration_sort" do
@@ -379,18 +402,6 @@ module RailsPulse
           else
             assert_kind_of ActiveRecord::Relation, results
           end
-        end
-
-        test "sorts by total_time_consumed_sort" do
-          @ransack_query = RailsPulse::Summary.ransack({
-            period_start_gteq: @start_time,
-            period_start_lt: @end_time,
-            s: "total_time_consumed_sort desc"
-          })
-
-          results = create_table
-
-          assert_kind_of ActiveRecord::Relation, results
         end
 
         test "ascending sort works correctly" do

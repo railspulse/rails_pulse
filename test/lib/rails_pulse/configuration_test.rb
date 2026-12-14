@@ -11,105 +11,61 @@ module RailsPulse
 
     # Store Full Details Tests
 
-    test "store_full_details defaults to :all" do
+    test "store_full_details defaults to :auto keeping up to 60 requests per route per hour" do
+      config = Configuration.new
+
+      assert_equal :auto, config.store_full_details
+      assert_equal 60, config.full_details_per_hour
+      assert_predicate config, :sampled_detail?
+    end
+
+    test "store_full_details defaults to :all in development, where every request is worth seeing" do
+      Rails.env.stubs(:development?).returns(true)
+
       config = Configuration.new
 
       assert_equal :all, config.store_full_details
-      assert_nil config.detail_capture_settings
+      assert_not config.sampled_detail?
     end
 
-    test "store_full_details above a threshold reads that threshold's durations with a 1% default sample" do
-      config = Configuration.new
-      config.store_full_details = { above_threshold: :slow }
-
-      settings = config.detail_capture_settings
-
-      assert_predicate settings, :frozen?
-      assert_equal :slow, settings.threshold
-      assert_in_delta 700.0, settings.requests_slower_than
-      assert_in_delta 100.0, settings.queries_slower_than
-      assert_in_delta 0.01, settings.sample_rate
-    end
-
-    test "store_full_details accepts any threshold key and a sample rate" do
-      config = Configuration.new
-      config.store_full_details = { above_threshold: "critical", sample_rate_below: 0.001 }
-
-      settings = config.detail_capture_settings
-
-      assert_equal :critical, settings.threshold
-      assert_in_delta 4000.0, settings.requests_slower_than
-      assert_in_delta 1000.0, settings.queries_slower_than
-      assert_in_delta 0.001, settings.sample_rate
-    end
-
-    test "store_full_details follows custom thresholds set in either order" do
-      config = build_config do
-        self.store_full_details = { above_threshold: :warning }
-        self.request_thresholds = { warning: 400, slow: 1000 }
-        self.query_thresholds = { warning: 50, slow: 200 }
-      end
-
-      assert_in_delta 400.0, config.detail_capture_settings.requests_slower_than
-      assert_in_delta 50.0, config.detail_capture_settings.queries_slower_than
-
-      config.request_thresholds = { warning: 600, slow: 1000 }
-
-      assert_in_delta 600.0, config.detail_capture_settings.requests_slower_than
-    end
-
-    test "store_full_details describes itself for status and the storage page" do
-      config = Configuration.new
-      config.store_full_details = { above_threshold: :slow, sample_rate_below: 0.015 }
-
-      assert_equal "above :slow (requests over 700ms, queries over 100ms), 1.5% sample, errors", config.detail_capture_settings.description
-
-      config.store_full_details = { above_threshold: :slow, sample_rate_below: 0 }
-
-      assert_equal "above :slow (requests over 700ms, queries over 100ms), errors", config.detail_capture_settings.description
-    end
-
-    test "setting store_full_details back to :all clears the settings" do
-      config = Configuration.new
-      config.store_full_details = { above_threshold: :slow }
-      config.store_full_details = :all
-
-      assert_nil config.detail_capture_settings
-    end
-
-    test "store_full_details rejects anything but :all or a hash" do
+    test "store_full_details accepts :all and :auto, as symbols or strings" do
       config = Configuration.new
 
-      [ nil, :slow, true ].each do |bad|
+      config.store_full_details = "all"
+
+      assert_equal :all, config.store_full_details
+
+      config.store_full_details = :auto
+
+      assert_equal :auto, config.store_full_details
+    end
+
+    test "store_full_details names :auto when given the threshold hash it no longer takes" do
+      config = Configuration.new
+
+      error = assert_raises(ArgumentError) { config.store_full_details = { above_threshold: :slow } }
+      assert_includes error.message, "config.store_full_details = :auto"
+    end
+
+    test "store_full_details rejects anything but :all or :auto" do
+      config = Configuration.new
+
+      [ nil, true, :slow, 0.01, [] ].each do |bad|
         error = assert_raises(ArgumentError) { config.store_full_details = bad }
-        assert_includes error.message, "store_full_details must be :all or a hash like { above_threshold: :slow }"
+        assert_includes error.message, "store_full_details must be :auto or :all"
       end
     end
 
-    test "store_full_details rejects unknown keys, a number for above and a bad sample rate" do
+    test "full_details_per_hour accepts a positive whole number and rejects anything else" do
       config = Configuration.new
+      config.full_details_per_hour = 12
 
-      error = assert_raises(ArgumentError) { config.store_full_details = { above_threshold: :slow, errors: false } }
-      assert_includes error.message, "unknown keys [:errors]"
+      assert_equal 12, config.full_details_per_hour
 
-      error = assert_raises(ArgumentError) { config.store_full_details = { above_threshold: 500 } }
-      assert_includes error.message, "must be a key from request_thresholds and query_thresholds, such as :slow"
-
-      [ -0.1, 1.5, "0.1" ].each do |bad|
-        error = assert_raises(ArgumentError) { config.store_full_details = { above_threshold: :slow, sample_rate_below: bad } }
-        assert_includes error.message, "store_full_details[:sample_rate_below]"
+      [ 0, -1, 1.5, "60", nil ].each do |bad|
+        error = assert_raises(ArgumentError) { config.full_details_per_hour = bad }
+        assert_includes error.message, "full_details_per_hour must be a positive whole number"
       end
-    end
-
-    test "store_full_details names a threshold missing from either hash once configuration is validated" do
-      config = Configuration.new
-      config.request_thresholds = { warning: 400, slow: 1000 }
-      config.store_full_details = { above_threshold: :warning }
-
-      assert_nil config.detail_capture_settings
-
-      error = assert_raises(ArgumentError) { config.validate_configuration! }
-      assert_includes error.message, "query_thresholds has no :warning (it has :slow, :very_slow, :critical)"
     end
 
     # Default Values Tests
@@ -269,12 +225,22 @@ module RailsPulse
       assert_raises(ArgumentError) { build_config { @return_to_app_url = :root } }
     end
 
-    test "route_thresholds has slow very_slow and critical keys" do
+    test "route, query and job thresholds default to auto" do
       config = Configuration.new
 
-      assert_includes config.route_thresholds.keys, :slow
-      assert_includes config.route_thresholds.keys, :very_slow
-      assert_includes config.route_thresholds.keys, :critical
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.query_thresholds
+      assert_equal :auto, config.job_thresholds
+    end
+
+    test "threshold setters accept auto as a symbol or a string" do
+      config = Configuration.new
+      config.route_thresholds = { slow: 200 }
+      config.route_thresholds = "auto"
+      config.job_thresholds = :auto
+
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.job_thresholds
     end
 
     test "max_table_records has all expected table keys" do
@@ -642,14 +608,14 @@ module RailsPulse
 
     # Threshold Setter Validation Tests (Security Fix)
 
-    test "route_thresholds= validates hash type" do
+    test "route_thresholds= rejects anything but auto or a hash" do
       config = Configuration.new
 
       error = assert_raises ArgumentError do
         config.route_thresholds = "not a hash"
       end
 
-      assert_match(/must be a hash/i, error.message)
+      assert_match(/must be :auto or a hash of milliseconds/i, error.message)
     end
 
     test "route_thresholds= validates numeric values" do
@@ -676,10 +642,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
+        config.route_thresholds = { slow: 400, very_slow: 1500, critical: 3000 }
       end
 
-      assert_equal 500, config.route_thresholds[:slow]
+      assert_equal 400, config.route_thresholds[:slow]
     end
 
     test "request_thresholds= validates hash type" do
@@ -706,10 +672,39 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+        config.request_thresholds = { slow: 800, very_slow: 2000, critical: 4000 }
       end
 
       assert_equal 2000, config.request_thresholds[:very_slow]
+    end
+
+    test "request_thresholds= logs that it is deprecated" do
+      config = Configuration.new
+      RailsPulse.logger.expects(:warn).with { |message| message.include?("request_thresholds is deprecated") }
+
+      config.request_thresholds = { slow: 800, very_slow: 2000, critical: 4000 }
+    end
+
+    test "request_thresholds= at the previous default is dropped without a warning" do
+      config = Configuration.new
+      RailsPulse.logger.expects(:warn).never
+
+      config.request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
+
+      assert_nil config.request_thresholds
+      assert_equal [ :request_thresholds ], config.thresholds_at_previous_defaults
+    end
+
+    test "a threshold hash equal to the previous default means auto" do
+      config = Configuration.new
+      config.route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
+      config.job_thresholds = { "slow" => 5_000.0, "very_slow" => 30_000, "critical" => 60_000 }
+      config.query_thresholds = { slow: 100, very_slow: 500, critical: 999 }
+
+      assert_equal :auto, config.route_thresholds
+      assert_equal :auto, config.job_thresholds
+      assert_equal 999, config.query_thresholds[:critical]
+      assert_equal %i[route_thresholds job_thresholds], config.thresholds_at_previous_defaults
     end
 
     test "query_thresholds= validates numeric values" do
@@ -726,10 +721,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.query_thresholds = { slow: 100, very_slow: 500, critical: 1000 }
+        config.query_thresholds = { slow: 100, very_slow: 500, critical: 1200 }
       end
 
-      assert_equal 1000, config.query_thresholds[:critical]
+      assert_equal 1200, config.query_thresholds[:critical]
     end
 
     test "job_thresholds= validates numeric values" do
@@ -746,10 +741,10 @@ module RailsPulse
       config = Configuration.new
 
       assert_nothing_raised do
-        config.job_thresholds = { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+        config.job_thresholds = { slow: 5_000, very_slow: 20_000, critical: 60_000 }
       end
 
-      assert_equal 30_000, config.job_thresholds[:very_slow]
+      assert_equal 20_000, config.job_thresholds[:very_slow]
     end
 
     test "threshold setters prevent SQL injection via configuration" do

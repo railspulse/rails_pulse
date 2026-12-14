@@ -152,49 +152,72 @@ module RailsPulse
                 :exception_thresholds,
                 :max_table_records,
                 :regression_thresholds,
-                :store_full_details
+                :store_full_details,
+                :full_details_per_hour,
+                :thresholds_at_previous_defaults
 
-    # What store_full_details keeps, resolved from the named thresholds, for
-    # the middleware to read on every request; nil while it is :all.
-    attr_reader :detail_capture_settings
+    STORE_FULL_DETAILS_MODES = %i[auto all].freeze
 
-    # Errors are always kept, so they are not a field. threshold is the
-    # store_full_details[:above_threshold] key the durations were read from.
-    DetailCaptureSettings = Struct.new(:threshold, :requests_slower_than, :queries_slower_than, :sample_rate) do
-      # "above :slow (requests over 700ms, queries over 100ms), 1% sample, errors"
-      def description
-        parts = [ "above #{threshold.inspect} (requests over #{requests_slower_than.round}ms, queries over #{queries_slower_than.round}ms)" ]
-        parts << "#{sample_percent} sample" if sample_rate.positive?
-        parts << "errors"
-        parts.join(", ")
+    # The fixed lines every install template wrote before thresholds became
+    # automatic. A host hash equal to one of these was left at the template's
+    # value rather than chosen, so it means :auto (decision 0025).
+    PREVIOUS_THRESHOLD_DEFAULTS = {
+      route_thresholds:   { slow: 500, very_slow: 1500, critical: 3000 },
+      request_thresholds: { slow: 700, very_slow: 2000, critical: 4000 },
+      query_thresholds:   { slow: 100, very_slow: 500, critical: 1000 },
+      job_thresholds:     { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+    }.freeze
+
+    # :auto keeps up to full_details_per_hour requests per route an hour in
+    # full, errors and slow ones first (RailsPulse::DetailCapture); :all keeps
+    # every request. Decision 0022.
+    def store_full_details=(value)
+      mode = value.is_a?(String) ? value.to_sym : value
+      if value.is_a?(Hash)
+        raise ArgumentError, "store_full_details no longer takes a threshold hash: set config.store_full_details = :auto, " \
+                             "which keeps up to config.full_details_per_hour requests per route an hour in full, " \
+                             "errors and slow ones first"
+      end
+      unless STORE_FULL_DETAILS_MODES.include?(mode)
+        raise ArgumentError, "store_full_details must be :auto or :all, got #{value.inspect}"
       end
 
-      # "1%", "0.5%"
-      def sample_percent
-        "#{(sample_rate * 100).round(2).to_s.delete_suffix('.0')}%"
-      end
+      @store_full_details = mode
     end
 
-    STORE_FULL_DETAILS_KEYS = %i[above_threshold sample_rate_below].freeze
-    DEFAULT_FULL_DETAILS_SAMPLE_RATE = 0.01
+    def full_details_per_hour=(value)
+      unless value.is_a?(Integer) && value.positive?
+        raise ArgumentError, "full_details_per_hour must be a positive whole number, got #{value.inspect}"
+      end
 
-    # Resolved on assignment, and again whenever a threshold changes, so the
-    # settings are ready the moment the initializer line runs, whichever
-    # order it sets them in. A threshold key the thresholds don't define
-    # (yet) is only an error once the configure block has finished.
-    def store_full_details=(value)
-      @store_full_details = value
-      validate_detail_capture_settings!
+      @full_details_per_hour = value
+    end
+
+    # True when the requests table holds only the requests kept in full, so
+    # pages and the API that read it say their lists are a sample.
+    def sampled_detail?
+      @store_full_details == :auto
+    end
+
+    # "up to 60 requests per route an hour, errors and slow ones first", or
+    # "every request" under :all, for the status task and the storage page.
+    def full_details_description
+      return "every request" unless sampled_detail?
+
+      "up to #{@full_details_per_hour} requests per route an hour, errors and slow ones first"
     end
 
     def initialize
       @enabled = true
       @api_free_text = :include
       @cloud = CloudSettings.new
-      @route_thresholds = { slow: 500, very_slow: 1500, critical: 3000 }
-      @request_thresholds = { slow: 700, very_slow: 2000, critical: 4000 }
-      @query_thresholds = { slow: 100, very_slow: 500, critical: 1000 }
-      @job_thresholds = { slow: 5_000, very_slow: 30_000, critical: 60_000 }
+      # :auto judges each route, query and job against its own baseline
+      # (RailsPulse::Thresholds); a hash applies the same lines to all.
+      @route_thresholds = :auto
+      @request_thresholds = nil
+      @query_thresholds = :auto
+      @job_thresholds = :auto
+      @thresholds_at_previous_defaults = []
       # Exception thresholds are occurrence counts over the dashboard period,
       # not durations — an exception has no duration.
       @exception_thresholds = { warning: 10, critical: 100 }
@@ -305,9 +328,10 @@ module RailsPulse
         min_baseline_periods: 3
       }
 
-      # Off by default: every request is persisted in full. See decision 0022.
-      @store_full_details = :all
-      @detail_capture_settings = nil
+      # Development keeps every request, since a developer clicking around
+      # expects to open each one. Decision 0022.
+      @store_full_details = Rails.env.development? ? :all : :auto
+      @full_details_per_hour = 60
 
       # Validate defaults eagerly so that a misconfigured initializer raises at
       # boot time rather than at the first request. Auth settings are not
@@ -319,25 +343,35 @@ module RailsPulse
     # Custom setters for thresholds with validation to prevent SQL injection
     # via configuration values interpolated into queries
     def route_thresholds=(value)
-      validate_threshold_hash!(value, "route_thresholds")
-      @route_thresholds = value
+      @thresholds_at_previous_defaults -= [ :route_thresholds ]
+      @route_thresholds = subject_thresholds(value, "route_thresholds")
     end
 
+    # Deprecated: route_thresholds judges individual requests too. A custom
+    # hash still applies to individual requests while route_thresholds is a
+    # hash, for one release.
     def request_thresholds=(value)
+      @thresholds_at_previous_defaults -= [ :request_thresholds ]
+      if value.nil? || previous_default?(:request_thresholds, value)
+        @request_thresholds = nil
+        return
+      end
+
       validate_threshold_hash!(value, "request_thresholds")
+      RailsPulse.logger.warn "config.request_thresholds is deprecated and will be removed in the next " \
+                             "release: route_thresholds now judges individual requests as well. It still applies to " \
+                             "requests while route_thresholds is a hash, and is ignored under route_thresholds = :auto."
       @request_thresholds = value
-      validate_detail_capture_settings!
     end
 
     def query_thresholds=(value)
-      validate_threshold_hash!(value, "query_thresholds")
-      @query_thresholds = value
-      validate_detail_capture_settings!
+      @thresholds_at_previous_defaults -= [ :query_thresholds ]
+      @query_thresholds = subject_thresholds(value, "query_thresholds")
     end
 
     def job_thresholds=(value)
-      validate_threshold_hash!(value, "job_thresholds")
-      @job_thresholds = value
+      @thresholds_at_previous_defaults -= [ :job_thresholds ]
+      @job_thresholds = subject_thresholds(value, "job_thresholds")
     end
 
     # Merge user-supplied caps into the defaults so tables added in newer
@@ -379,7 +413,6 @@ module RailsPulse
       validate_query_service_level_objectives_settings!
       validate_comparison_settings!
       validate_schema_check_settings!
-      validate_detail_capture_settings!(require_threshold: true)
       @cloud.validate!
     end
 
@@ -398,11 +431,36 @@ module RailsPulse
     end
 
     def validate_thresholds!
-      validate_threshold_hash!(@route_thresholds, "route_thresholds")
-      validate_threshold_hash!(@request_thresholds, "request_thresholds")
-      validate_threshold_hash!(@query_thresholds, "query_thresholds")
-      validate_threshold_hash!(@job_thresholds, "job_thresholds")
+      subject_thresholds(@route_thresholds, "route_thresholds")
+      validate_threshold_hash!(@request_thresholds, "request_thresholds") if @request_thresholds
+      subject_thresholds(@query_thresholds, "query_thresholds")
+      subject_thresholds(@job_thresholds, "job_thresholds")
       validate_threshold_hash!(@exception_thresholds, "exception_thresholds")
+    end
+
+    # :auto (or "auto"), or a hash of positive numbers. A hash equal to the
+    # previous template default is :auto, and is remembered so
+    # `rails rails_pulse:status` can say so.
+    def subject_thresholds(value, name)
+      return :auto if value.to_s == "auto"
+
+      unless value.is_a?(Hash)
+        raise ArgumentError, "#{name} must be :auto or a hash of milliseconds, got #{value.inspect}"
+      end
+
+      validate_threshold_hash!(value, name)
+      return :auto if previous_default?(name.to_sym, value)
+
+      value
+    end
+
+    def previous_default?(name, value)
+      return false unless value.is_a?(Hash)
+
+      matches = value.to_h { |key, number| [ key.to_sym, number.to_f ] } ==
+        PREVIOUS_THRESHOLD_DEFAULTS.fetch(name).transform_values(&:to_f)
+      @thresholds_at_previous_defaults |= [ name ] if matches
+      matches
     end
 
     def validate_retention_settings!
@@ -458,54 +516,6 @@ module RailsPulse
           "regression_thresholds[:ratio] must be greater than 1 — it is a multiple of the baseline, " \
           "got #{@regression_thresholds[:ratio].inspect}"
       end
-    end
-
-    # store_full_details[:above_threshold] names a threshold key: requests and queries
-    # at or above it, errors, and a random sample keep full detail. Naming a
-    # level the dashboard flags means everything it flags at that level has
-    # detail behind it, and p95/p99 usually land among the requests kept in
-    # full. Decision 0022.
-    def validate_detail_capture_settings!(require_threshold: false)
-      if @store_full_details == :all
-        @detail_capture_settings = nil
-        return
-      end
-
-      unless @store_full_details.is_a?(Hash)
-        raise ArgumentError, "store_full_details must be :all or a hash like { above_threshold: :slow }, got #{@store_full_details.inspect}"
-      end
-
-      options = @store_full_details.transform_keys(&:to_sym)
-      unknown = options.keys - STORE_FULL_DETAILS_KEYS
-      if unknown.any?
-        raise ArgumentError, "store_full_details has unknown keys #{unknown.inspect} (allowed: #{STORE_FULL_DETAILS_KEYS.inspect})"
-      end
-
-      above = options[:above_threshold]
-      above = above.to_sym if above.is_a?(String)
-      unless above.is_a?(Symbol)
-        raise ArgumentError, "store_full_details[:above_threshold] must be a key from request_thresholds and query_thresholds, " \
-                             "such as :slow, got #{above.inspect}"
-      end
-
-      sample_rate = options.fetch(:sample_rate_below, DEFAULT_FULL_DETAILS_SAMPLE_RATE)
-      unless sample_rate.is_a?(Numeric) && sample_rate >= 0 && sample_rate <= 1
-        raise ArgumentError, "store_full_details[:sample_rate_below] must be a number between 0 and 1, got #{sample_rate.inspect}"
-      end
-
-      { "request_thresholds" => @request_thresholds, "query_thresholds" => @query_thresholds }.each do |name, thresholds|
-        next if thresholds.key?(above)
-
-        @detail_capture_settings = nil
-        return unless require_threshold
-
-        raise ArgumentError, "store_full_details[:above_threshold] is #{above.inspect}, but #{name} has no #{above.inspect} " \
-                             "(it has #{thresholds.keys.map(&:inspect).join(', ')})"
-      end
-
-      @detail_capture_settings = DetailCaptureSettings.new(
-        above, @request_thresholds[above].to_f, @query_thresholds[above].to_f, sample_rate.to_f
-      ).freeze
     end
 
     def validate_patterns!
@@ -594,10 +604,6 @@ module RailsPulse
 
       unless @job_adapters.is_a?(Hash)
         raise ArgumentError, "job_adapters must be a hash"
-      end
-
-      unless @job_thresholds.is_a?(Hash)
-        raise ArgumentError, "job_thresholds must be a hash"
       end
 
       unless @job_tracking_mode.is_a?(Symbol)

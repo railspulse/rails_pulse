@@ -1,12 +1,13 @@
 <dt>SQL Analysis</dt>
 <dd>
-  <% if operation.duration > RailsPulse.configuration.query_thresholds[:critical] %>
-    Critically slow query (><%= RailsPulse.configuration.query_thresholds[:critical] %> ms)
-  <% elsif operation.duration > RailsPulse.configuration.query_thresholds[:very_slow] %>
-    Very slow query (><%= RailsPulse.configuration.query_thresholds[:very_slow] %> ms)
-  <% elsif operation.duration > RailsPulse.configuration.query_thresholds[:slow] %>
-    Slow query (><%= RailsPulse.configuration.query_thresholds[:slow] %> ms)
+  <% lines = RailsPulse::Thresholds.lines(:query, operation.query) %>
+  <% if operation.duration > lines[:critical] %>
+    Critically slow query (><%= lines[:critical].round %> ms)
+  <% elsif operation.duration > lines[:very_slow] %>
+    Very slow query (><%= lines[:very_slow].round %> ms)
+  <% elsif operation.duration > lines[:slow] %>
+    Slow query (><%= lines[:slow].round %> ms)
   <% else %>
-    Normal query (<<%= RailsPulse.configuration.query_thresholds[:slow] %> ms)
+    Normal query (<<%= lines[:slow].round %> ms)
   <% end %>
 </dd>

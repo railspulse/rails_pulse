@@ -133,7 +133,7 @@ module RailsPulse
         # the flag tells API consumers so. Aggregates from summaries stay
         # complete and carry no flag.
         def apply_sampled_detail(meta)
-          meta[:sampled_detail] = true if RailsPulse.configuration.detail_capture_settings
+          meta[:sampled_detail] = true if RailsPulse.configuration.sampled_detail?
           meta
         end
 

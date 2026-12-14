@@ -1,9 +1,14 @@
 module RailsPulse
   module Installers
     # Inserts settings from the install template that the host initializer does
-    # not already mention. Existing lines are never rewritten, so `git diff` is
+    # not already mention. Existing values are never changed, so `git diff` is
     # the review: keep or discard hunks. Values that differ between a new
     # install and an upgrade (today: track_exceptions) use the gem default.
+    #
+    # The one rewrite: a threshold hash still at the value every template
+    # wrote before thresholds became automatic is commented out, with a note,
+    # since Rails Pulse already reads it as :auto (decision 0025). A hash with
+    # any other value is left alone.
     class ConfigUpdater
       # Nested settings (`config.cloud.api_key`) are keyed by their full
       # dotted name.
@@ -57,23 +62,61 @@ module RailsPulse
       end
 
       def update
-        return { status: :missing, keys: [], hash_keys: [] } unless File.exist?(destination)
+        return { status: :missing, keys: [], hash_keys: [], retired: [] } unless File.exist?(destination)
 
         host = File.read(destination)
         missing_keys = template_settings.map { |setting| setting[:key] } - mentioned_keys(host)
         hash_keys = missing_hash_entries(host, missing_keys)
 
-        return { status: :unchanged, keys: [], hash_keys: [] } if missing_keys.empty? && hash_keys.empty?
+        retired, host = retire_previous_default_thresholds(host)
+
+        if missing_keys.empty? && hash_keys.empty? && retired.empty?
+          return { status: :unchanged, keys: [], hash_keys: [], retired: [] }
+        end
 
         updated = host
         updated = inject_hash_entries(updated, hash_keys) if hash_keys.any?
         updated = append_settings(updated, missing_keys) if missing_keys.any?
         File.write(destination, updated)
 
-        { status: :updated, keys: missing_keys, hash_keys: hash_keys.map { |entry| entry[:name] } }
+        { status: :updated, keys: missing_keys, hash_keys: hash_keys.map { |entry| entry[:name] }, retired: retired }
       end
 
       private
+
+      RETIRED_NOTE = [
+        "# Matched the old fixed default, which Rails Pulse now reads as :auto (commented out by",
+        "# rails generate rails_pulse:upgrade). Uncomment and change the values to keep fixed lines."
+      ].freeze
+
+      # [names commented out, content]. Only an uncommented hash whose
+      # entries are exactly the previous default is touched.
+      def retire_previous_default_thresholds(content)
+        lines = content.lines
+        retired = []
+
+        RailsPulse::Configuration::PREVIOUS_THRESHOLD_DEFAULTS.each do |name, defaults|
+          start = lines.index { |line| line.match?(/\A\s*config\.#{name}\s*=\s*\{/) }
+          next unless start
+
+          block, finish = read_multiline(lines, start)
+          next unless hash_values(block.join) == defaults.transform_values(&:to_f)
+
+          indent = lines[start][/\A\s*/]
+          commented = block.map do |line|
+            line.strip.empty? || !line.start_with?(indent) ? line : "#{indent}# #{line.delete_prefix(indent)}"
+          end
+          lines[start...finish] = [ *RETIRED_NOTE.map { |note| "#{indent}#{note}\n" }, *commented ]
+          retired << name.to_s
+        end
+
+        [ retired, lines.join ]
+      end
+
+      def hash_values(code)
+        body = code.lines.map { |line| line.sub(/#.*\z/, "") }.join
+        body.scan(/([a-z_]+):\s*([\d_.]+)/).to_h { |key, value| [ key.to_sym, value.delete("_").to_f ] }
+      end
 
       def template_settings
         @template_settings ||= parse_settings(File.read(source))

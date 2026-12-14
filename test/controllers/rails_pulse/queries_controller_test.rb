@@ -408,8 +408,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path
 
     assert_response :success
-    # start_duration should be 0 or nil
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
   end
 
   test "index with slow duration filter" do
@@ -418,9 +417,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 100ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 1, assigns(:time_range)&.min_performance_status
   end
 
   test "index with very_slow duration filter" do
@@ -429,9 +426,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "very_slow" } }
 
     assert_response :success
-    # start_duration should be set (≥ 500ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 2, assigns(:time_range)&.min_performance_status
   end
 
   test "index with critical duration filter" do
@@ -440,9 +435,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "critical" } }
 
     assert_response :success
-    # start_duration should be set (≥ 1000ms)
-    assert_not_nil assigns(:time_range)&.start_duration
-    assert_operator assigns(:time_range)&.start_duration, :>=, 0
+    assert_equal 3, assigns(:time_range)&.min_performance_status
   end
 
   test "index with invalid duration parameter" do
@@ -451,8 +444,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     get rails_pulse_engine.queries_path, params: { q: { avg_duration: "invalid" } }
 
     assert_response :success
-    # Should ignore invalid parameter
-    assert assigns(:time_range)&.start_duration.nil? || assigns(:time_range)&.start_duration == 0
+    assert_nil assigns(:time_range)&.min_performance_status
   end
 
   test "duration filter passed to chart services" do
@@ -502,6 +494,24 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_nil assigns(:table_data)
+  end
+
+  test "index shows a sortable Total time column" do
+    setup_basic_test_data
+
+    get rails_pulse_engine.queries_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time/
+  end
+
+  test "index marks Total time as the sort column before any sort is chosen" do
+    setup_basic_test_data
+
+    get rails_pulse_engine.queries_path
+
+    assert_response :success
+    assert_select "th a", text: /Total time[[:space:]]*▼/
   end
 
   test "index with ascending sort" do
@@ -569,7 +579,7 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_nil assigns(:table_data)
-    assert_not_nil assigns(:time_range)&.start_duration
+    assert_equal 1, assigns(:time_range)&.min_performance_status
   end
 
   test "time range and sorting combined" do
@@ -679,39 +689,23 @@ class RailsPulse::QueriesControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:table_data)
   end
 
-  test "show action explains that the operation sections are captured-only when detail capture is on" do
+  test "show action explains that the operation sections come only from kept requests under :auto" do
     setup_basic_test_data
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
 
-    get rails_pulse_engine.query_path(@query1)
+    with_configuration(store_full_details: :auto) { get rails_pulse_engine.query_path(@query1) }
 
     assert_response :success
-    assert_includes response.body, "Diagnostics, locations and raw data come only from captured requests"
-    assert_not_includes response.body, "This list shows only captured requests"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
+    assert_includes response.body, "Diagnostics, locations and raw data come only from the requests kept in full"
+    assert_not_includes response.body, "This list shows only the requests kept in full"
   end
 
-  test "show action gives the share of the query's executions captured" do
-    setup_basic_test_data
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).with(@query1).returns(stub(share_label: "under 0.1%", high?: false))
-
-    get rails_pulse_engine.query_path(@query1)
-
-    assert_response :success
-    assert_includes response.body, "Captured in the last day: under 0.1% of this query&#39;s executions."
-  ensure
-    RailsPulse.configuration.store_full_details = :all
-  end
-
-  test "show action has no detail capture info when detail capture is off" do
+  test "show action has no detail capture info under :all" do
     setup_basic_test_data
 
-    get rails_pulse_engine.query_path(@query1)
+    with_configuration(store_full_details: :all) { get rails_pulse_engine.query_path(@query1) }
 
     assert_response :success
-    assert_not_includes response.body, "come only from captured requests"
+    assert_not_includes response.body, "come only from the requests kept in full"
   end
 
   test "show action assigns all required instance variables" do

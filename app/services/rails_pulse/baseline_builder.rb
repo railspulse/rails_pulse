@@ -8,12 +8,14 @@ module RailsPulse
   # normal" without aggregating a month of summaries per page load, and the
   # writer can load every subject's threshold in one query.
   #
-  # Percentiles are traffic-weighted across the days, the weighting
-  # Operations::Metric and SummaryService::FromChildPeriods apply: a day with
-  # 10,000 requests moves the baseline further than a day with 12. A day whose
-  # summary has no value for a percentile adds nothing to that percentile's
-  # weight, so days summarized before a percentile was recorded do not drag
-  # it towards zero.
+  # Percentiles are read from the days' histograms added together
+  # (DurationHistogram), so they describe the whole window's distribution to
+  # within about 5%. A subject with a day summarized before summaries kept
+  # histograms gets a traffic-weighted average of its daily percentiles
+  # instead: a day with 10,000 requests moves it further than a day with 12,
+  # and a day with no value for a percentile adds nothing to its weight, so
+  # days summarized before a percentile was recorded do not drag it towards
+  # zero.
   #
   # Every subject row is rewritten on each run. One with no day summaries in
   # the window gets NULL percentiles and zero counts, so a baseline never
@@ -32,6 +34,7 @@ module RailsPulse
       baseline_p90_duration: "p90_duration",
       baseline_p95_duration: "p95_duration"
     }.freeze
+    QUANTILES = { baseline_p50_duration: 0.50, baseline_p90_duration: 0.90, baseline_p95_duration: 0.95 }.freeze
     BATCH_SIZE = 1_000
 
     # The baseline columns, rescued — false for an upgrader who has not
@@ -50,7 +53,9 @@ module RailsPulse
     def perform
       SUBJECTS.sum do |subject|
         assignments = [ assignments_sql(subject), bindings(subject) ]
-        subject.in_batches(of: BATCH_SIZE).sum { |batch| batch.update_all(assignments) }
+        rewritten = subject.in_batches(of: BATCH_SIZE).sum { |batch| batch.update_all(assignments) }
+        apply_histograms(subject)
+        rewritten
       end
     end
 
@@ -62,6 +67,42 @@ module RailsPulse
     end
 
     private
+
+    # Replaces the averaged percentiles with ones from the merged histograms
+    # for every subject whose days in the window all have one, clamped to the
+    # window's exact minimum and maximum as WindowDistribution does.
+    def apply_histograms(subject)
+      days = RailsPulse::Summary
+        .where(summarizable_type: subject.name, period_type: "day", period_start: window)
+        .where("count > 0")
+
+      days.distinct.pluck(:summarizable_id).each_slice(BATCH_SIZE) do |ids|
+        merged = {}
+        incomplete = Set.new
+        days.where(summarizable_id: ids).pluck(:summarizable_id, :histogram, :min_duration, :max_duration).each do |id, histogram, min, max|
+          next incomplete << id if histogram.blank?
+
+          entry = (merged[id] ||= { histogram: RailsPulse::DurationHistogram.new, min: nil, max: nil })
+          entry[:histogram].merge!(JSON.parse(histogram))
+          entry[:min] = [ entry[:min], min ].compact.min
+          entry[:max] = [ entry[:max], max ].compact.max
+        end
+
+        merged.except(*incomplete).each do |id, entry|
+          values = QUANTILES.transform_values do |quantile|
+            value = RailsPulse::DurationHistogram.percentile(counts: entry[:histogram].counts, exact_sorted: [], percentile: quantile)
+            value && clamp(value, entry[:min], entry[:max])
+          end
+          subject.where(id: id).update_all(values)
+        end
+      end
+    end
+
+    def clamp(value, min, max)
+      value = [ value, min.to_f ].max if min
+      value = [ value, max.to_f ].min if max
+      value
+    end
 
     def assignments_sql(subject)
       days = days_sql(subject)

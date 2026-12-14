@@ -386,6 +386,19 @@ a.verdict-cell:hover .verdict-cell__arrow {
   padding-inline-end: calc(var(--size-5) + 2rem);
 }
 
+/* What counts as slow, always shown: the header meta is hidden on narrow
+   screens and when all is clear, and the rule matters most when a slow
+   request's route is missing from the list. */
+.triage-attention:not(.triage-attention--clear) .attention-rule {
+  margin-top: calc(-1 * var(--size-2));
+  margin-bottom: var(--size-3);
+}
+
+.triage-attention--clear .attention-rule {
+  order: 3;
+  flex-basis: 100%;
+}
+
 .triage-attention--clear .panel-header__meta {
   display: none;
 }

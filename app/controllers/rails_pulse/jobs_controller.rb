@@ -76,7 +76,7 @@ module RailsPulse
     end
 
     def default_table_sort
-      show_action? ? "occurred_at desc" : "count_sort desc"
+      show_action? ? "occurred_at desc" : "total_time_sort desc"
     end
 
     def build_table_results

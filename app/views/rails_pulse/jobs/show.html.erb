@@ -30,15 +30,16 @@
           {},
           { class: "input" }
         %>
-        <%= form.select :duration_gteq,
-          duration_threshold_filter_options(:job),
-          { selected: ransack_params[:duration_gteq] },
+        <%= form.select :duration,
+          duration_options(:job, subject: @job),
+          { selected: @time_range&.selected_response_range },
           { class: "input" }
         %>
         <%= link_to "Reset", job_path(@job), class: "btn btn--plain", style: "text-decoration: none; color: var(--color-text-muted);" if params.has_key?(:q) %>
         <%= form.submit "Search", class: "btn" %>
       <% end %>
     </div>
+    <p class="text-xs text-subtle mbe-2" id="threshold-lines"><%= threshold_lines_summary(:job, @job) %></p>
 
     <% if @has_chart_data %>
       <%= render "rails_pulse/jobs/chart_tabs" %>

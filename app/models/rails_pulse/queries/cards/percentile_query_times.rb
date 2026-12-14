@@ -17,8 +17,7 @@ module RailsPulse
           ).take
 
           # Calculate metrics from single query result
-          current_period_p95 = metrics.current_p95 || 0
-          previous_period_p95 = metrics.previous_p95 || 0
+          current_period_p95 = merged_p95(base_query.where(period_start: current_window_start..)) || metrics.current_p95 || 0
           current_count = metrics.current_count.to_i
           p95_query_time = current_period_p95.round(0)
 
@@ -27,6 +26,7 @@ module RailsPulse
           if baseline
             trend_icon, trend_amount, trend_caption = baseline
           elsif show_trend?
+            previous_period_p95 = merged_p95(base_query.where(period_start: range_start...current_window_start)) || metrics.previous_p95 || 0
             trend_icon, trend_amount = trend_for(current_period_p95, previous_period_p95)
           end
 
@@ -43,11 +43,12 @@ module RailsPulse
           weighted_sums = bucket_by_period(sparkline_query) { |relation| relation.sum("p95_duration * count") }
           period_counts = bucket_by_period(sparkline_query) { |relation| relation.sum(:count) }
 
-          # Calculate weighted averages for each period
+          # Weighted averages stand only for periods without histograms
           averages_by_period = weighted_sums.each_with_object({}) do |(period, weighted), hash|
             count = period_counts[period].to_i
             hash[period] = count > 0 ? (weighted.to_f / count).round(0) : 0
           end
+          averages_by_period.merge!(merged_p95_by_period(sparkline_query).transform_values(&:round))
 
           # Use base class sparkline generation (handles hour vs day automatically)
           sparkline_data = sparkline_from(averages_by_period)
@@ -64,7 +65,7 @@ module RailsPulse
             trend_text: trend_caption || (show_trend? ? comparison_period_text : nil),
             period_stat: current_count > 0 ? "Across #{format_number(current_count)} queries" : period_date_range,
             help_heading: "P95 Query Time",
-            help_text: "The 95th percentile database query duration — 95% of queries complete faster than this. Weighted by execution frequency across all queries. Slow queries are often caused by missing indexes or N+1 patterns."
+            help_text: "The 95th percentile database query duration — 95% of executions in the window complete faster than this, across every query shown. Slow queries are often caused by missing indexes or N+1 patterns."
           }
         end
       end

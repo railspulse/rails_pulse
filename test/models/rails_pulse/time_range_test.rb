@@ -10,11 +10,9 @@ class RailsPulse::TimeRangeTest < ActiveSupport::TestCase
     travel_back
   end
 
-  def resolve(q: {}, session: {}, default_key: :last_24_hours, duration_range_type: :route, extra_params: {})
+  def resolve(q: {}, session: {}, default_key: :last_24_hours, extra_params: {})
     params = ActionController::Parameters.new({ q: q }.merge(extra_params))
-    RailsPulse::TimeRange.resolve(
-      params: params, session: session, default_key: default_key, duration_range_type: duration_range_type
-    )
+    RailsPulse::TimeRange.resolve(params: params, session: session, default_key: default_key)
   end
 
   # Structure Tests
@@ -438,7 +436,7 @@ class RailsPulse::TimeRangeTest < ActiveSupport::TestCase
       selected_column_time: 3.days.ago.to_i * 1000
     )
 
-    RailsPulse::TimeRange.resolve(params: params, session: {}, default_key: :last_24_hours, duration_range_type: :route)
+    RailsPulse::TimeRange.resolve(params: params, session: {}, default_key: :last_24_hours)
 
     refute params.key?(:zoom_start_time)
     refute params.key?(:zoom_end_time)
@@ -471,49 +469,48 @@ class RailsPulse::TimeRangeTest < ActiveSupport::TestCase
 
   # -- Duration threshold -----------------------------------------------------
 
-  test "duration threshold defaults to 0 and :all" do
+  test "the duration filter defaults to nil and :all" do
     result = resolve
 
-    assert_equal 0, result.start_duration
+    assert_nil result.min_performance_status
     assert_equal :all, result.selected_response_range
   end
 
-  test "duration threshold reads the page-specific avg_duration param" do
-    result = resolve(q: { avg_duration: "slow" }, duration_range_type: :route)
+  test "the duration filter reads the page-specific avg_duration param" do
+    result = resolve(q: { avg_duration: "slow" })
 
-    assert_equal RailsPulse.configuration.route_thresholds[:slow], result.start_duration
+    assert_equal 1, result.min_performance_status
     assert_equal "slow", result.selected_response_range
   end
 
-  test "duration threshold uses the type-specific thresholds" do
-    result = resolve(q: { avg_duration: "slow" }, duration_range_type: :query)
-
-    assert_equal RailsPulse.configuration.query_thresholds[:slow], result.start_duration
+  test "the duration filter reads the duration and duration_gteq params" do
+    assert_equal 2, resolve(q: { duration: "very_slow" }).min_performance_status
+    assert_equal 3, resolve(q: { duration_gteq: "critical" }).min_performance_status
   end
 
-  test "duration threshold falls back to the global performance_threshold filter" do
-    result = resolve(session: { global_filters: { "performance_threshold" => "very_slow" } }, duration_range_type: :route)
+  test "the duration filter falls back to the global performance_threshold filter" do
+    result = resolve(session: { global_filters: { "performance_threshold" => "very_slow" } })
 
-    assert_equal RailsPulse.configuration.route_thresholds[:very_slow], result.start_duration
+    assert_equal 2, result.min_performance_status
     assert_equal :very_slow, result.selected_response_range
   end
 
-  test "duration threshold page-specific param wins over the global filter" do
+  test "the duration filter page-specific param wins over the global filter" do
     result = resolve(
       q: { avg_duration: "critical" },
-      session: { global_filters: { "performance_threshold" => "slow" } },
-      duration_range_type: :route
+      session: { global_filters: { "performance_threshold" => "slow" } }
     )
 
-    assert_equal RailsPulse.configuration.route_thresholds[:critical], result.start_duration
+    assert_equal 3, result.min_performance_status
     assert_equal "critical", result.selected_response_range
   end
 
-  test "duration threshold defaults to 0 for an unknown threshold name" do
+  test "the duration filter is nil for an unknown line name or a number" do
     result = resolve(q: { avg_duration: "unknown" })
 
-    assert_equal 0, result.start_duration
+    assert_nil result.min_performance_status
     assert_equal "unknown", result.selected_response_range
+    assert_nil resolve(q: { duration_gteq: "750" }).min_performance_status
   end
 
   # Aggregation Zone Tests (#303 — surfacing the zone daily summaries are bucketed in)
@@ -568,7 +565,7 @@ class RailsPulse::TimeRangeTest < ActiveSupport::TestCase
 
   test "tolerates q that is not a hash" do
     params = ActionController::Parameters.new(q: "garbage")
-    result = RailsPulse::TimeRange.resolve(params: params, session: {}, default_key: :last_24_hours, duration_range_type: :route)
+    result = RailsPulse::TimeRange.resolve(params: params, session: {}, default_key: :last_24_hours)
 
     assert_equal "last_24_hours", result.selected_time_range
   end

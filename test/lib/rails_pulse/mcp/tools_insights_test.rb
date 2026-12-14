@@ -27,11 +27,7 @@ module RailsPulse
           "critical" => [ { "type" => "route", "id" => 7, "name" => "GET /checkout", "severity" => "critical", "reason" => "3200ms P95" } ],
           "warning" => [ { "type" => "job", "id" => 3, "name" => "ReportJob", "severity" => "warning", "reason" => "default queue · 6.0% failure rate" } ],
           "total" => 2
-        },
-        "threshold_recommendations" => [
-          { "title" => "Route slow threshold may be too low", "detail" => "...",
-            "config_snippet" => "config.route_thresholds = { slow: 750, very_slow: 1500, critical: 3000 }" }
-        ]
+        }
       }.freeze
 
       def call(client, **args)
@@ -55,13 +51,13 @@ module RailsPulse
         assert_equal({ period: "day", at: "2026-06-09T23:00:00Z" }, client.calls.first[1])
       end
 
-      test "returns the items, thresholds and recommendations with a summary" do
+      test "returns the items and thresholds with a summary" do
         _, data = call(StubClient.new(INSIGHTS_RESPONSE))
 
         assert_equal "GET /checkout", data["needs_attention"]["critical"].first["name"]
         assert_equal 500, data["thresholds"]["routes"]["slow"]
-        assert_equal 1, data["threshold_recommendations"].size
-        assert_equal "Week starting 2026-06-08T00:00:00Z: 1 critical, 1 warning. 1 threshold change(s) suggested.", data["summary"]
+        assert_not data.key?("threshold_recommendations")
+        assert_equal "Week starting 2026-06-08T00:00:00Z: 1 critical, 1 warning.", data["summary"]
       end
 
       test "next_steps drill into the first route and the jobs" do
@@ -70,7 +66,6 @@ module RailsPulse
         assert_includes data["next_steps"].first, "rails_pulse_endpoint"
         assert_includes data["next_steps"].first, "route: 7"
         assert(data["next_steps"].any? { |step| step.include?("rails_pulse_jobs") })
-        assert(data["next_steps"].any? { |step| step.include?("config_snippet") })
       end
 
       # Edge Cases
@@ -97,8 +92,7 @@ module RailsPulse
 
       test "nothing past its thresholds suggests comparing an earlier period" do
         response = INSIGHTS_RESPONSE.merge(
-          "needs_attention" => { "critical" => [], "warning" => [], "total" => 0 },
-          "threshold_recommendations" => []
+          "needs_attention" => { "critical" => [], "warning" => [], "total" => 0 }
         )
         _, data = call(StubClient.new(response))
 

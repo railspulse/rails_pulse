@@ -128,11 +128,7 @@ header.
   complete period. One period rather than a window because a P95 cannot be combined across
   periods. `needs_attention` lists the routes, queries and jobs past their slow or critical
   thresholds by the dashboard's Needs Attention rules (`critical` first, ten at most, each with
-  its record `id`); `threshold_recommendations` checks `route_thresholds` and `query_thresholds`
-  against the period's ten slowest routes and ten most expensive queries and suggests a
-  `config_snippet` when a slow threshold is exceeded by at least three of them and 40% or more,
-  or nothing came within half of a critical threshold; a recommendation whose suggested value
-  would not actually tighten the thresholds, or would put them out of order, is skipped. `thresholds` echoes the current settings
+  its record `id`). `thresholds` echoes the current settings (`"auto"` or a hash of milliseconds)
   and `period.summarized` says whether SummaryJob has written the period yet. An unknown
   `period` or an invalid `at` is a `400`.
 - `routes` takes `min_requests` when a time window is given: routes with fewer requests in

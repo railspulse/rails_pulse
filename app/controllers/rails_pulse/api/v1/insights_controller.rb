@@ -35,10 +35,7 @@ module RailsPulse
               queries: RailsPulse.configuration.query_thresholds,
               jobs:    RailsPulse.configuration.job_thresholds
             },
-            needs_attention: RailsPulse::PeriodInsights.new(period_type: period_type, period_start: period_start).to_insights_data,
-            threshold_recommendations: RailsPulse::ConfigRecommendations
-              .for_period(period_type: period_type, period_start: period_start)
-              .to_recommendations
+            needs_attention: RailsPulse::PeriodInsights.new(period_type: period_type, period_start: period_start).to_insights_data
           }
         end
 

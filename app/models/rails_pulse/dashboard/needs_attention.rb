@@ -11,9 +11,6 @@ module RailsPulse
         @period_type      = period_type
         @window           = window
         @storage_pressure = storage_pressure
-        @route_thresholds = RailsPulse.configuration.route_thresholds
-        @query_thresholds = RailsPulse.configuration.query_thresholds
-        @job_thresholds   = RailsPulse.configuration.job_thresholds
         @exception_thresholds = RailsPulse.configuration.exception_thresholds
       end
 
@@ -66,10 +63,11 @@ module RailsPulse
           .joins("INNER JOIN rails_pulse_routes ON rails_pulse_routes.id = rails_pulse_summaries.summarizable_id")
           .where(summarizable_type: "RailsPulse::Route")
           .merge(period_summaries)
-          .group("rails_pulse_summaries.summarizable_id, rails_pulse_routes.path")
+          .group("rails_pulse_summaries.summarizable_id", "rails_pulse_routes.path", *RailsPulse::Thresholds.baseline_columns("rails_pulse_routes"))
           .select(
             "rails_pulse_summaries.summarizable_id as route_id",
             "rails_pulse_routes.path",
+            *RailsPulse::Thresholds.baseline_columns("rails_pulse_routes"),
             "SUM(rails_pulse_summaries.p95_duration * rails_pulse_summaries.count) / NULLIF(SUM(rails_pulse_summaries.count), 0) as p95_duration",
             "SUM(rails_pulse_summaries.count) as total_count",
             "SUM(rails_pulse_summaries.error_count) as total_errors"
@@ -82,7 +80,9 @@ module RailsPulse
           errors     = record.total_errors.to_i
           error_rate = total > 0 ? (errors * 100.0 / total).round(1) : 0.0
 
-          severity, reason, metric, metric_sub, sort_score = classify_route(p95, total, errors, error_rate, span_phrase)
+          severity, reason, metric, metric_sub, sort_score = classify_route(
+            p95, total, errors, error_rate, span_phrase, RailsPulse::Thresholds.attention_lines(:route, record)
+          )
           next unless severity
 
           items << {
@@ -106,10 +106,12 @@ module RailsPulse
           .joins("INNER JOIN rails_pulse_queries ON rails_pulse_queries.id = rails_pulse_summaries.summarizable_id")
           .where(summarizable_type: "RailsPulse::Query")
           .merge(period_summaries)
-          .group("rails_pulse_summaries.summarizable_id, rails_pulse_queries.normalized_sql")
+          .group("rails_pulse_summaries.summarizable_id", "rails_pulse_queries.normalized_sql",
+                 *RailsPulse::Thresholds.baseline_columns("rails_pulse_queries"))
           .select(
             "rails_pulse_summaries.summarizable_id as query_id",
             "rails_pulse_queries.normalized_sql",
+            *RailsPulse::Thresholds.baseline_columns("rails_pulse_queries"),
             "SUM(rails_pulse_summaries.p95_duration * rails_pulse_summaries.count) / NULLIF(SUM(rails_pulse_summaries.count), 0) as p95_duration",
             "SUM(rails_pulse_summaries.count) as total_count"
           )
@@ -121,7 +123,7 @@ module RailsPulse
           p95   = record.p95_duration.to_f
           count = record.total_count.to_i
 
-          severity, reason, metric, metric_sub, sort_score = classify_query(p95, count)
+          severity, reason, metric, metric_sub, sort_score = classify_query(p95, count, RailsPulse::Thresholds.attention_lines(:query, record))
           next unless severity
 
           classified_ids << record.query_id
@@ -175,12 +177,14 @@ module RailsPulse
           .joins("INNER JOIN rails_pulse_jobs ON rails_pulse_jobs.id = rails_pulse_summaries.summarizable_id")
           .where(summarizable_type: "RailsPulse::Job")
           .merge(period_summaries)
-          .group("rails_pulse_summaries.summarizable_id, rails_pulse_jobs.name, rails_pulse_jobs.queue_name")
+          .group("rails_pulse_summaries.summarizable_id", "rails_pulse_jobs.name", "rails_pulse_jobs.queue_name",
+                 *RailsPulse::Thresholds.baseline_columns("rails_pulse_jobs"))
           .having("SUM(rails_pulse_summaries.count) > 0")
           .select(
             "rails_pulse_summaries.summarizable_id as job_id",
             "rails_pulse_jobs.name",
             "rails_pulse_jobs.queue_name",
+            *RailsPulse::Thresholds.baseline_columns("rails_pulse_jobs"),
             "SUM(rails_pulse_summaries.p95_duration * rails_pulse_summaries.count) / NULLIF(SUM(rails_pulse_summaries.count), 0) as p95_duration",
             "SUM(rails_pulse_summaries.count) as total_count",
             "SUM(rails_pulse_summaries.error_count) as total_errors"
@@ -194,7 +198,8 @@ module RailsPulse
           p95          = record.p95_duration.to_f
 
           severity, reason, metric, metric_sub, sort_score = classify_job(
-            failure_rate, p95, runs, failures, record.queue_name.presence || "default"
+            failure_rate, p95, runs, failures, record.queue_name.presence || "default",
+            RailsPulse::Thresholds.attention_lines(:job, record)
           )
           next unless severity
 

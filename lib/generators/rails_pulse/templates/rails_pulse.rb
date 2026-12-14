@@ -14,29 +14,12 @@ RailsPulse.configure do |config|
   # ====================================================================================================
   #                                               THRESHOLDS
   # ====================================================================================================
-  # These thresholds are used to determine if a route, request, or query is slow, very slow, or critical.
-  # Values are in milliseconds (ms). Adjust these based on your application's performance requirements.
-
-  # Thresholds for an individual route
-  config.route_thresholds = {
-    slow:      500,
-    very_slow: 1500,
-    critical:  3000
-  }
-
-  # Thresholds for an individual request
-  config.request_thresholds = {
-    slow:      700,
-    very_slow: 2000,
-    critical:  4000
-  }
-
-  # Thresholds for an individual database query
-  config.query_thresholds = {
-    slow:      100,
-    very_slow: 500,
-    critical:  1000
-  }
+  # By default (:auto) each route, query and job is judged against its own normal: slow above
+  # its usual P95 (from config.baseline_window of history), very slow at twice that and
+  # critical at four times. Until it has three days and 100 samples of history it uses fixed defaults.
+  # Set a hash of milliseconds to use the same lines for every route, query or job instead.
+  # config.route_thresholds = :auto   # or { slow: 500, very_slow: 1500, critical: 3000 }
+  # config.query_thresholds = :auto   # or { slow: 100, very_slow: 500, critical: 1000 }
 
   # ====================================================================================================
   #                                        SERVICE LEVEL OBJECTIVES (SLO)
@@ -192,12 +175,8 @@ RailsPulse.configure do |config|
   # Enable or disable background job tracking
   config.track_jobs = false
 
-  # Thresholds for job execution times (in milliseconds)
-  config.job_thresholds = {
-    slow:      5_000,   # 5 seconds
-    very_slow: 30_000,  # 30 seconds
-    critical:  60_000   # 1 minute
-  }
+  # Thresholds for job execution times: :auto, like routes and queries, or milliseconds
+  # config.job_thresholds = :auto   # or { slow: 5_000, very_slow: 30_000, critical: 60_000 }
 
   # Job classes to ignore from tracking (by class name)
   # Examples:
@@ -444,18 +423,12 @@ RailsPulse.configure do |config|
   # Time-based retention - delete records older than this period
   config.full_retention_period = 30.days
 
-  # Which requests are stored in full, with every query and render. :all
-  # stores every request. At high traffic (millions of requests a day), name
-  # a threshold instead: a request is then stored in full only when it is at
-  # or above that request threshold, runs a query at or above that query
-  # threshold, errors, or falls in the random sample_rate_below (default 1%).
-  # Everything else is folded into compact per-route and per-query
-  # aggregates, so dashboard counts, error rates and percentiles still cover
-  # ALL traffic; the requests list then shows the stored requests only.
-  #
-  #   config.store_full_details = { above_threshold: :slow }
-  #   config.store_full_details = { above_threshold: :critical, sample_rate_below: 0.001 }
-  config.store_full_details = :all
+  # Which requests are stored in full, with every query and render. :auto
+  # (the default outside development) keeps up to full_details_per_hour
+  # requests per route an hour, errors and slow ones first; the rest are
+  # counted in every chart and total but not stored. :all stores every request.
+  # config.store_full_details = :auto
+  # config.full_details_per_hour = 60
 
   # How long rows in rails_pulse_events are kept. The background writer's
   # heartbeats are pruned after a day regardless.

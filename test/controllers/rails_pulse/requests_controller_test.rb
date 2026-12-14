@@ -80,54 +80,19 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil assigns(:pagination)
   end
 
-  test "index action says the list is captured-only when detail capture is on" do
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-
-    get rails_pulse.requests_path
+  test "index action says the list holds only the requests kept in full under :auto" do
+    with_configuration(store_full_details: :auto) { get rails_pulse.requests_path }
 
     assert_response :success
-    assert_includes response.body, "This list shows only captured requests"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
+    assert_includes response.body, "This list shows only the requests kept in full"
+    assert_includes response.body, "Rails Pulse keeps up to 60 requests per route an hour, errors and slow ones first."
   end
 
-  test "index action gives the share of all requests captured" do
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).with(nil).returns(stub(share_label: "4.2%", high?: false))
-
-    get rails_pulse.requests_path
+  test "index action has no detail capture info under :all" do
+    with_configuration(store_full_details: :all) { get rails_pulse.requests_path }
 
     assert_response :success
-    assert_includes response.body, "Captured in the last day: 4.2% of all requests."
-    assert_not_includes response.body, "That&#39;s over a quarter of them"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
-  end
-
-  test "index action warns when over a quarter of requests are captured and says what to change" do
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).with(nil).returns(stub(share_label: "60%", high?: true))
-
-    get rails_pulse.requests_path
-
-    assert_response :success
-    assert_includes response.body, "Captured in the last day: 60% of all requests."
-    assert_includes response.body, "That&#39;s over a quarter of them, so little storage is saved. To store less, raise request_thresholds[:slow] (700ms now) or query_thresholds[:slow] (100ms now), set store_full_details[:above_threshold] to a higher threshold, or lower store_full_details[:sample_rate_below] (1% now)."
-  ensure
-    RailsPulse.configuration.store_full_details = :all
-  end
-
-  test "index action leaves the share out until it is known" do
-    RailsPulse.configuration.store_full_details = { above_threshold: :slow }
-    RailsPulse::DetailCaptureRate.stubs(:for).returns(nil)
-
-    get rails_pulse.requests_path
-
-    assert_response :success
-    assert_includes response.body, "This list shows only captured requests"
-    assert_not_includes response.body, "Captured in the last day"
-  ensure
-    RailsPulse.configuration.store_full_details = :all
+    assert_not_includes response.body, "requests kept in full"
   end
 
   test "index action with ransack search by status" do
@@ -303,11 +268,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the slow threshold
-    slow_threshold = RailsPulse.configuration.request_thresholds[:slow] || 500
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, slow_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:slow]
     end
   end
 
@@ -317,11 +280,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the very_slow threshold
-    very_slow_threshold = RailsPulse.configuration.request_thresholds[:very_slow] || 1000
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, very_slow_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:very_slow]
     end
   end
 
@@ -331,11 +292,9 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     requests = assigns(:table_data)
 
-    # All returned requests should meet the critical threshold
-    critical_threshold = RailsPulse.configuration.request_thresholds[:critical] || 2000
-
+    # Every request returned is at or past the line for its own route
     requests.each do |req|
-      assert_operator req.duration, :>=, critical_threshold
+      assert_operator req.duration, :>=, RailsPulse::Thresholds.request_lines(req.route)[:critical]
     end
   end
 
