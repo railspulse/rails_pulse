@@ -2,6 +2,8 @@
   { field: :occurred_at,    label: 'Occurred At', class: 'w-48',           sortable: false },
   { field: :request_url,    label: 'URL',         cell_class: 'truncate-cell', sortable: false },
   { field: :request_method, label: 'Method',      class: 'w-24',           sortable: false },
+  { field: :request_kind,   label: 'Sent As',     class: 'w-56',           sortable: false },
+  { field: :referrer,       label: 'Referrer',    cell_class: 'truncate-cell', sortable: false },
   { field: :environment,    label: 'Environment', class: 'w-32',           sortable: false }
 ] %>
 
@@ -15,6 +17,8 @@
           <td class="whitespace-nowrap"><%= link_to human_readable_occurred_at(occurrence.occurred_at), exception_occurrence_path(@exception_group, occurrence) %></td>
           <td class="truncate-cell"><%= occurrence.request_url.presence || "—" %></td>
           <td class="whitespace-nowrap"><%= occurrence.request_method.presence || "—" %></td>
+          <td class="truncate-cell" title="<%= occurrence.request_kind_label %>"><%= occurrence.request_kind_label.presence || "—" %></td>
+          <td class="truncate-cell" title="<%= occurrence.referrer %>"><%= occurrence.referrer.presence || "—" %></td>
           <td class="whitespace-nowrap"><%= occurrence.environment.presence || "—" %></td>
         </tr>
       <% end %>

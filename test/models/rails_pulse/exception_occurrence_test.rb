@@ -9,6 +9,35 @@ module RailsPulse
       super
     end
 
+    # Request Context Tests
+
+    test "reads the referrer, kind and frame id from the request context" do
+      occurrence = rails_pulse_exception_occurrences(:occurrence_one)
+
+      assert_equal "https://example.com/posts?page=2", occurrence.referrer
+      assert_equal "turbo_frame", occurrence.request_kind
+      assert_equal "post_preview", occurrence.turbo_frame
+    end
+
+    test "request_kind_label joins the kind and frame id" do
+      assert_equal "Turbo Frame #post_preview", rails_pulse_exception_occurrences(:occurrence_one).request_kind_label
+    end
+
+    test "request_kind_label shows the frame id alone when no kind was recorded" do
+      occurrence = ExceptionOccurrence.new(request_context: { "turbo_frame" => "modal" })
+
+      assert_equal "#modal", occurrence.request_kind_label
+    end
+
+    test "request context readers are nil when nothing was recorded" do
+      occurrence = rails_pulse_exception_occurrences(:occurrence_two)
+
+      assert_nil occurrence.referrer
+      assert_nil occurrence.request_kind
+      assert_nil occurrence.turbo_frame
+      assert_nil occurrence.request_kind_label
+    end
+
     # Validations
 
     test "validates presence of exception_class" do

@@ -6,6 +6,7 @@ module RailsPulse
 
     serialize :backtrace, type: Array, coder: JSON
     serialize :request_params, type: Hash, coder: JSON
+    serialize :request_context, type: Hash, coder: JSON
 
     # The request_url column is a 255-character string, and MySQL rejects a
     # longer value instead of cutting it.
@@ -22,6 +23,26 @@ module RailsPulse
 
     def self.ransackable_associations(auth_object = nil)
       %w[exception_group]
+    end
+
+    def referrer
+      request_context["referrer"]
+    end
+
+    def request_kind
+      request_context["kind"]
+    end
+
+    def turbo_frame
+      request_context["turbo_frame"]
+    end
+
+    # "Turbo Frame #comments", "Turbo Stream", "HTML"; nil when nothing was recorded.
+    def request_kind_label
+      label = RailsPulse::ExceptionRequestContext.kind_label(request_kind)
+      return label if turbo_frame.blank?
+
+      [ label, "##{turbo_frame}" ].compact.join(" ")
     end
 
     def to_breadcrumb

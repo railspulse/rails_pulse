@@ -141,7 +141,11 @@ RailsPulse.configure do |config|
   # Capture request params with each exception occurrence.
   # Params are filtered using Rails' filter_parameters config (passwords, tokens, etc. are redacted).
   # Occurrences with params larger than 10KB after filtering are stored without params.
-  # Set to false to disable entirely, e.g. for strict data-minimization requirements.
+  # Each occurrence also records the page that sent the request (its referrer,
+  # with query values filtered the same way) and whether it came as a full page
+  # load, a Turbo Drive visit, a Turbo Frame or a Turbo Stream.
+  # Set to false to disable entirely, e.g. for strict data-minimization requirements;
+  # the referrer is then kept without its query string.
   config.capture_exception_params = true
 
   # Extra redaction for exception messages, applied after the built-in

@@ -13,6 +13,15 @@ class ExceptionsTestController < ApplicationController
   def index
   end
 
+  def turbo
+  end
+
+  # The same endpoint, reached as a full page load, a Drive visit, a frame
+  # load and a stream submission from the turbo page.
+  def turbo_failure
+    raise RuntimeError, "Comment preview failed to render"
+  end
+
   def raise_exception
     type = params[:type].to_s
     handler = EXCEPTION_TYPES[type]

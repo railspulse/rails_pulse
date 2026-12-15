@@ -26,6 +26,33 @@ module RailsPulse
         assert_equal "GET", occurrence.request_method
       end
 
+      test "process records the referrer and Turbo Frame from the request headers" do
+        headers = ActionDispatch::Http::Headers.from_hash(
+          "HTTP_REFERER" => "https://example.com/posts",
+          "HTTP_HOST" => "example.com",
+          "HTTP_TURBO_FRAME" => "post_1",
+          "HTTP_ACCEPT" => "text/html"
+        )
+
+        ExceptionSubscriber.new(notification_event(boom_exception, headers: headers, format: :html)).process
+
+        occurrence = ExceptionOccurrence.order(:created_at).last
+
+        assert_equal "/posts", occurrence.referrer
+        assert_equal "turbo_frame", occurrence.request_kind
+        assert_equal "post_1", occurrence.turbo_frame
+      end
+
+      test "process records a Turbo Stream submission" do
+        headers = ActionDispatch::Http::Headers.from_hash(
+          "HTTP_ACCEPT" => "text/vnd.turbo-stream.html, text/html, application/xhtml+xml"
+        )
+
+        ExceptionSubscriber.new(notification_event(boom_exception, headers: headers, format: :turbo_stream)).process
+
+        assert_equal "turbo_stream", ExceptionOccurrence.order(:created_at).last.request_kind
+      end
+
       test "process is a no-op without an exception object" do
         assert_no_difference -> { ExceptionOccurrence.count } do
           ExceptionSubscriber.new(notification_event(nil)).process
@@ -61,11 +88,13 @@ module RailsPulse
         error
       end
 
-      def notification_event(exception)
+      def notification_event(exception, headers: nil, format: nil)
         payload = {
           path: "/posts/1",
           method: "GET",
           params: { "id" => "1" },
+          headers: headers,
+          format: format,
           exception_object: exception
         }
         ActiveSupport::Notifications::Event.new(

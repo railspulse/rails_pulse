@@ -275,6 +275,7 @@ RailsPulse::Schema = lambda do |connection|
       t.string   :environment,     comment: "production, staging, etc."
       t.string   :deploy_sha,       comment: "Captured at occurrence time — cannot backfill later"
       t.text     :request_params,   comment: "JSON hash of filtered request params — web requests only"
+      t.text     :request_context,  comment: "JSON of where a web request came from: filtered referrer, kind (html, turbo_frame, turbo_stream, …) and Turbo Frame id"
       t.datetime :occurred_at,      null: false
       t.timestamps
     end

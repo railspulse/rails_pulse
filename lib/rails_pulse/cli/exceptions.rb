@@ -98,6 +98,8 @@ module RailsPulse
             say ""
             say "Occurrence #{index + 1} — #{occurrence["occurred_at"]}", :bold
             say "  Request:  #{occurrence["request_method"]} #{occurrence["request_url"]}" if occurrence["request_url"]
+            say "  Sent as:  #{[ occurrence["request_kind"], occurrence["turbo_frame"] && "##{occurrence["turbo_frame"]}" ].compact.join(" ")}" if occurrence["request_kind"] || occurrence["turbo_frame"]
+            say "  Referrer: #{occurrence["referrer"]}" if occurrence["referrer"]
             say "  Env:      #{occurrence["environment"]}" if occurrence["environment"]
             say "  Deploy:   #{occurrence["deploy_sha"]}" if occurrence["deploy_sha"]
             say "  Params:   #{occurrence["request_params"].to_json}" if occurrence["request_params"]

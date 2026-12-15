@@ -52,6 +52,22 @@ class RailsPulse::ExceptionOccurrencesControllerTest < ActionDispatch::Integrati
     assert_equal @group.id, assigns(:occurrence).exception_group_id
   end
 
+  test "show displays how the request was sent and its referrer" do
+    get rails_pulse.exception_occurrence_path(@group, @occurrence)
+
+    assert_select "dt", text: "Sent As"
+    assert_select "dd", text: "Turbo Frame #post_preview"
+    assert_select "dt", text: "Referrer"
+    assert_select "dd code", text: "https://example.com/posts?page=2"
+  end
+
+  test "show omits the sent as and referrer rows when nothing was recorded" do
+    get rails_pulse.exception_occurrence_path(@group, rails_pulse_exception_occurrences(:occurrence_two))
+
+    assert_select "dt", text: "Sent As", count: 0
+    assert_select "dt", text: "Referrer", count: 0
+  end
+
   test "show works for occurrence without params" do
     occurrence = rails_pulse_exception_occurrences(:occurrence_two)
 

@@ -2,6 +2,8 @@
 <p class="meta" style="margin-bottom: 16px;">
   Click a button to raise an exception. Each raise is captured by Rails Pulse and will appear in
   <a href="/rails_pulse/exceptions">Exceptions</a>.
+  To see the referrer and Turbo request kind recorded with each one, use the
+  <%= link_to "Turbo playground", turbo_exceptions_test_path(ref: "newsletter", reset_token: "abc123") %>.
 </p>
 
 <% if flash[:alert] %>

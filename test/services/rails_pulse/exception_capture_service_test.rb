@@ -94,6 +94,29 @@ module RailsPulse
       assert_equal "GET", occurrence.request_method
     end
 
+    test "stores a filtered request context on the occurrence" do
+      exception = make_exception(RuntimeError, "turbo frame failure")
+      ExceptionCaptureService.capture(
+        exception,
+        request_context: { referrer: "https://example.com/account?token=abc&tab=2", kind: "turbo_frame", turbo_frame: "settings" }
+      )
+
+      occurrence = ExceptionOccurrence.order(:created_at).last
+
+      assert_equal "https://example.com/account?token=[FILTERED]&tab=2", occurrence.referrer
+      assert_equal "turbo_frame", occurrence.request_kind
+      assert_equal "settings", occurrence.turbo_frame
+    end
+
+    test "stores no request context when none is given" do
+      ExceptionCaptureService.capture(make_exception(RuntimeError, "no context"))
+
+      occurrence = ExceptionOccurrence.order(:created_at).last
+
+      assert_empty occurrence.request_context
+      assert_nil occurrence.read_attribute_before_type_cast(:request_context)
+    end
+
     test "cuts a request URL longer than its column to 255 characters" do
       exception = make_exception(RuntimeError, "oops")
       long_url = "/search?q=#{"a" * 290}"
