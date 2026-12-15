@@ -6,11 +6,14 @@ module RailsPulse
 
     def setup
       @original_capture_params = RailsPulse.configuration.capture_exception_params
+      @original_request_headers = RailsPulse.configuration.exception_request_headers
       RailsPulse.configuration.capture_exception_params = true
+      RailsPulse.configuration.exception_request_headers = RailsPulse::Configuration::DEFAULT_EXCEPTION_REQUEST_HEADERS.dup
     end
 
     def teardown
       RailsPulse.configuration.capture_exception_params = @original_capture_params
+      RailsPulse.configuration.exception_request_headers = @original_request_headers
     end
 
     # Structure Tests
@@ -31,6 +34,29 @@ module RailsPulse
       assert_equal "https://example.com/", context["referrer"]
       assert_equal "turbo_frame", context["kind"]
       assert_equal "modal", context["turbo_frame"]
+    end
+
+    test "from_headers keeps the configured headers by Rack env name" do
+      env = {
+        "HTTP_ACCEPT" => "text/html", "HTTP_ACCEPT_LANGUAGE" => "en-GB", "SERVER_NAME" => "example.com",
+        "PATH_INFO" => "/posts", "HTTP_USER_AGENT" => "Mozilla/5.0"
+      }
+
+      context = ExceptionRequestContext.from_headers(ActionDispatch::Http::Headers.from_hash(env), format: :html)
+
+      assert_equal(
+        { "HTTP_ACCEPT" => "text/html", "HTTP_ACCEPT_LANGUAGE" => "en-GB", "PATH_INFO" => "/posts", "SERVER_NAME" => "example.com" },
+        context["headers"]
+      )
+    end
+
+    test "configured header names are read and stored under their Rack env name" do
+      RailsPulse.configuration.exception_request_headers = [ "X-Request-Id", "Content-Type", "HTTP_ACCEPT", "Accept" ]
+      env = { "HTTP_X_REQUEST_ID" => "req-1", "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "*/*" }
+
+      context = ExceptionRequestContext.from_headers(ActionDispatch::Http::Headers.from_hash(env))
+
+      assert_equal({ "HTTP_X_REQUEST_ID" => "req-1", "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "*/*" }, context["headers"])
     end
 
     # Calculation Tests
@@ -118,6 +144,42 @@ module RailsPulse
       assert_equal({ "kind" => "html" }, context)
     end
 
+    test "sanitize stores credential headers and filter_parameters matches as FILTERED" do
+      context = ExceptionRequestContext.sanitize("headers" => {
+        "HTTP_AUTHORIZATION" => "Bearer abc", "HTTP_PROXY_AUTHORIZATION" => "Basic xyz", "HTTP_COOKIE" => "_session=1",
+        "HTTP_X_API_TOKEN" => "t0k", "HTTP_ACCEPT" => "text/html"
+      })
+
+      assert_equal(
+        { "HTTP_AUTHORIZATION" => "[FILTERED]", "HTTP_PROXY_AUTHORIZATION" => "[FILTERED]", "HTTP_COOKIE" => "[FILTERED]",
+          "HTTP_X_API_TOKEN" => "[FILTERED]", "HTTP_ACCEPT" => "text/html" },
+        context["headers"]
+      )
+    end
+
+    test "a host that lists Authorization still gets it filtered" do
+      RailsPulse.configuration.exception_request_headers = %w[Authorization]
+      headers = ActionDispatch::Http::Headers.from_hash("HTTP_AUTHORIZATION" => "Bearer abc")
+
+      context = ExceptionRequestContext.sanitize(ExceptionRequestContext.from_headers(headers))
+
+      assert_equal({ "HTTP_AUTHORIZATION" => "[FILTERED]" }, context["headers"])
+    end
+
+    test "sanitize stores header names given as sent under their Rack env name" do
+      context = ExceptionRequestContext.sanitize(headers: { "Accept-Language" => "fr" })
+
+      assert_equal({ "HTTP_ACCEPT_LANGUAGE" => "fr" }, context["headers"])
+    end
+
+    test "env_name maps header names to Rack env names" do
+      assert_equal "HTTP_ACCEPT_LANGUAGE", ExceptionRequestContext.env_name("Accept-Language")
+      assert_equal "HTTP_ACCEPT", ExceptionRequestContext.env_name("accept")
+      assert_equal "CONTENT_LENGTH", ExceptionRequestContext.env_name("Content-Length")
+      assert_equal "SERVER_NAME", ExceptionRequestContext.env_name("SERVER_NAME")
+      assert_equal "HTTP_ACCEPT", ExceptionRequestContext.env_name(:HTTP_ACCEPT)
+    end
+
     test "kind_label names Turbo kinds and upcases formats" do
       assert_equal "Turbo Frame", ExceptionRequestContext.kind_label("turbo_frame")
       assert_equal "Turbo Stream", ExceptionRequestContext.kind_label("turbo_stream")
@@ -167,6 +229,38 @@ module RailsPulse
       context = ExceptionRequestContext.sanitize("turbo_frame" => "f" * 300)
 
       assert_equal ExceptionRequestContext::MAX_FIELD_LENGTH, context["turbo_frame"].length
+    end
+
+    test "an empty exception_request_headers stores no headers" do
+      RailsPulse.configuration.exception_request_headers = []
+
+      context = ExceptionRequestContext.from_headers(ActionDispatch::Http::Headers.from_hash("HTTP_ACCEPT" => "text/html"))
+
+      assert_nil context["headers"]
+    end
+
+    test "sanitize caps a header value at its maximum length" do
+      context = ExceptionRequestContext.sanitize("headers" => { "HTTP_ACCEPT" => "a" * 2000 })
+
+      assert_equal ExceptionRequestContext::MAX_HEADER_VALUE_LENGTH, context["headers"]["HTTP_ACCEPT"].length
+    end
+
+    test "sanitize keeps at most MAX_HEADERS headers" do
+      headers = (1..60).to_h { |i| [ "HTTP_X_CUSTOM_#{i}", "v" ] }
+
+      context = ExceptionRequestContext.sanitize("headers" => headers)
+
+      assert_equal ExceptionRequestContext::MAX_HEADERS, context["headers"].size
+    end
+
+    test "sanitize drops blank header values and headers that are not a hash" do
+      assert_nil ExceptionRequestContext.sanitize("headers" => { "HTTP_ACCEPT" => " ", "" => "x" })
+      assert_nil ExceptionRequestContext.sanitize("headers" => "Accept: text/html")
+    end
+
+    test "env_name is nil for a blank name" do
+      assert_nil ExceptionRequestContext.env_name(nil)
+      assert_nil ExceptionRequestContext.env_name("  ")
     end
 
     test "kind_label is nil for a blank kind" do

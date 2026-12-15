@@ -148,6 +148,15 @@ RailsPulse.configure do |config|
   # the referrer is then kept without its query string.
   config.capture_exception_params = true
 
+  # Request headers stored with each exception occurrence, by Rack env name
+  # (HTTP_ACCEPT, SERVER_NAME) or header name (Accept-Language). The default is
+  # Accept, Accept-Charset, Accept-Encoding, Accept-Language, Cache-Control,
+  # Connection, Content-Length, Range, PATH_INFO, REQUEST_METHOD, REQUEST_PATH,
+  # SERVER_NAME, SERVER_PORT and SERVER_PROTOCOL. Values of headers whose names
+  # match filter_parameters, and of Authorization and Cookie, are stored as
+  # [FILTERED]. Add to the list, or set it to [] to store no headers.
+  # config.exception_request_headers = RailsPulse::Configuration::DEFAULT_EXCEPTION_REQUEST_HEADERS + %w[HTTP_X_REQUEST_ID]
+
   # Extra redaction for exception messages, applied after the built-in
   # filter_parameters pass. Receives the message and the exception; return the
   # message to store. If the hook raises, the message is stored as "[FILTERED]".

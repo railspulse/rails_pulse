@@ -67,6 +67,7 @@ module RailsPulse
             message: truncate(occurrence["message"], 500),
             request: occurrence["request_url"] ? "#{occurrence["request_method"]} #{occurrence["request_url"]}".strip : nil,
             request_params: occurrence["request_params"],
+            request_headers: occurrence["request_headers"],
             request_kind: occurrence["request_kind"],
             turbo_frame: occurrence["turbo_frame"],
             referrer: occurrence["referrer"],

@@ -4,7 +4,7 @@ occurrence_one:
   message: "Couldn't find Post with 'id'=999"
   backtrace: '[{"file":"app/controllers/posts_controller.rb","line":42,"method":"show"},{"file":"app/models/post.rb","line":10,"method":"find"}]'
   request_params: '{"id":"999","controller":"posts","action":"show"}'
-  request_context: '{"referrer":"https://example.com/posts?page=2","kind":"turbo_frame","turbo_frame":"post_preview"}'
+  request_context: '{"referrer":"https://example.com/posts?page=2","kind":"turbo_frame","turbo_frame":"post_preview","headers":{"HTTP_ACCEPT":"text/html","SERVER_NAME":"example.com"}}'
   context: '{"user_id":42,"account":"acme"}'
   request_url: "/posts/999"
   request_method: "GET"

@@ -103,6 +103,7 @@ module RailsPulse
             say "  Env:      #{occurrence["environment"]}" if occurrence["environment"]
             say "  Deploy:   #{occurrence["deploy_sha"]}" if occurrence["deploy_sha"]
             say "  Params:   #{occurrence["request_params"].to_json}" if occurrence["request_params"]
+            say "  Headers:  #{occurrence["request_headers"].to_json}" if occurrence["request_headers"]
             say "  Context:  #{occurrence["context"].to_json}" if occurrence["context"]
             say "  Message:  #{occurrence["message"]}" if occurrence["message"] && occurrence["message"] != group["message"]
             Array(occurrence["backtrace"]).each do |frame|

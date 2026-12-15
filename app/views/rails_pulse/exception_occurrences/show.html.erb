@@ -55,6 +55,19 @@
   <% end %>
 <% end %>
 
+<% if @occurrence.request_headers.present? %>
+  <%= render 'rails_pulse/components/panel', title: 'Request Headers' do %>
+    <div class="exception-params mbs-4">
+      <% @occurrence.request_headers.each do |name, value| %>
+        <div class="exception-params__row">
+          <span class="exception-params__key"><%= name %></span>
+          <span class="exception-params__value"><%= value %></span>
+        </div>
+      <% end %>
+    </div>
+  <% end %>
+<% end %>
+
 <% if @occurrence.backtrace.present? %>
   <%= render 'rails_pulse/components/panel', title: 'Backtrace' do %>
     <%= render 'rails_pulse/exceptions/backtrace', backtrace: @occurrence.backtrace %>

@@ -29,6 +29,16 @@ module RailsPulse
       assert_equal "#modal", occurrence.request_kind_label
     end
 
+    test "request_headers reads the stored headers" do
+      assert_equal({ "HTTP_ACCEPT" => "text/html", "SERVER_NAME" => "example.com" },
+                   rails_pulse_exception_occurrences(:occurrence_one).request_headers)
+    end
+
+    test "request_headers is empty when none were recorded or the value is not a hash" do
+      assert_equal({}, rails_pulse_exception_occurrences(:occurrence_two).request_headers)
+      assert_equal({}, ExceptionOccurrence.new(request_context: { "headers" => "text/html" }).request_headers)
+    end
+
     test "request context readers are nil when nothing was recorded" do
       occurrence = rails_pulse_exception_occurrences(:occurrence_two)
 

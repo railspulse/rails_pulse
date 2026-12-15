@@ -451,6 +451,32 @@ module RailsPulse
       end
     end
 
+    test "exception_request_headers defaults to the standard request headers" do
+      headers = Configuration.new.exception_request_headers
+
+      assert_equal Configuration::DEFAULT_EXCEPTION_REQUEST_HEADERS, headers
+      assert_includes headers, "HTTP_ACCEPT_LANGUAGE"
+      refute_predicate headers, :frozen?
+    end
+
+    test "validate_configuration! accepts header names and an empty exception_request_headers" do
+      config = build_config { self.exception_request_headers = [ "Accept-Language", :HTTP_X_REQUEST_ID ] }
+
+      assert_equal [ "Accept-Language", :HTTP_X_REQUEST_ID ], config.exception_request_headers
+
+      assert_empty build_config { self.exception_request_headers = [] }.exception_request_headers
+    end
+
+    test "validate_configuration! raises for an invalid exception_request_headers" do
+      [ "HTTP_ACCEPT", [ "HTTP_ACCEPT", 1 ], [ " " ], nil ].each do |value|
+        config = Configuration.new
+        config.exception_request_headers = value
+
+        error = assert_raises(ArgumentError) { config.validate_configuration! }
+        assert_match "exception_request_headers", error.message
+      end
+    end
+
     test "exception_message_filter defaults to nil" do
       assert_nil Configuration.new.exception_message_filter
     end

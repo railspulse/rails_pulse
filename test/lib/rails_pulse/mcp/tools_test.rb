@@ -437,6 +437,7 @@ module RailsPulse
             { "id" => 11, "occurred_at" => "2026-06-01T12:00:00Z", "message" => "Couldn't find Post with 'id'=999",
               "request_method" => "GET", "request_url" => "/posts/999", "request_params" => { "id" => "999" },
               "request_kind" => "turbo_frame", "turbo_frame" => "post", "referrer" => "https://example.com/posts",
+              "request_headers" => { "HTTP_ACCEPT" => "text/html" },
               "context" => { "user_id" => 42 }, "environment" => "production", "deploy_sha" => "abc1234",
               "backtrace" => [ { "file" => "gems/activerecord/core.rb", "line" => 1, "method" => "find" },
                                { "file" => "app/controllers/posts_controller.rb", "line" => 42, "method" => "show" } ] }
@@ -466,6 +467,7 @@ module RailsPulse
         assert_equal "turbo_frame", data["occurrences"].first["request_kind"]
         assert_equal "post", data["occurrences"].first["turbo_frame"]
         assert_equal "https://example.com/posts", data["occurrences"].first["referrer"]
+        assert_equal({ "HTTP_ACCEPT" => "text/html" }, data["occurrences"].first["request_headers"])
         assert_equal({ "user_id" => 42 }, data["occurrences"].first["context"])
         assert_equal 2, data["occurrences"].first["backtrace"].size
         assert_includes data["summary"], "First app frame: app/controllers/posts_controller.rb:42 in show"

@@ -11,6 +11,7 @@ module RailsPulse
             request_method: occurrence.request_method,
             request_url:    FreeText.call(occurrence.request_url),
             request_params: FreeText.call(occurrence.request_params.presence),
+            request_headers: FreeText.call(occurrence.request_headers.presence),
             request_kind:   occurrence.request_kind,
             turbo_frame:    occurrence.turbo_frame,
             referrer:       FreeText.call(occurrence.referrer),
