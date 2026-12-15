@@ -143,6 +143,40 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Suggestions:.*RailsPulse::SummaryJob last ran 3h ago/m, @output.string)
   end
 
+  test "a day summary that starts at midnight in the configured zone needs no comment" do
+    assume_clean_install
+    RailsPulse::Summary.overall_requests.where(period_type: "day").delete_all
+    create_day_summary(Time.utc(2024, 3, 3, 15))
+
+    with_configuration(time_zone: "Asia/Tokyo") do
+      assert report
+    end
+    assert_not_includes @output.string, "not midnight"
+  end
+
+  test "a day summary cut at another zone's midnight is a suggestion, not an action" do
+    assume_clean_install
+    RailsPulse::Summary.overall_requests.where(period_type: "day").delete_all
+    create_day_summary(Time.utc(2024, 3, 4))
+
+    with_configuration(time_zone: "Asia/Tokyo") do
+      assert report
+    end
+    assert_includes @output.string, "daily: the latest day starts at 09:00 in Asia/Tokyo, not midnight"
+    assert_match(/Suggestions:.*If config.time_zone changed recently/m, @output.string)
+  end
+
+  test "with config.time_zone unset, a mismatched day points at setting it" do
+    assume_clean_install
+    RailsPulse::Summary.overall_requests.where(period_type: "day").delete_all
+    create_day_summary(Time.utc(2024, 3, 4))
+
+    Time.use_zone("Asia/Tokyo") do
+      assert report
+    end
+    assert_match(/Suggestions:.*Set config.time_zone in config\/initializers\/rails_pulse.rb/m, @output.string)
+  end
+
   test "no summaries at all is a suggestion, not an action" do
     assume_clean_install
     RailsPulse::Summary.stubs(:maximum).returns(nil)
@@ -390,6 +424,13 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
   end
 
   private
+
+  def create_day_summary(period_start)
+    RailsPulse::Summary.create!(
+      summarizable_type: "RailsPulse::Request", summarizable_id: 0, period_type: "day",
+      period_start: period_start, period_end: period_start + 1.day - 1.second, count: 0
+    )
+  end
 
   def with_cloud
     cloud = RailsPulse.configuration.cloud

@@ -55,7 +55,7 @@ After a day summary is written, `SummaryJob` runs `BaselineBuilder` (`app/servic
 
 `app/services/rails_pulse/operations/` (`Series`, `Metric`, `Compare`, `ChangePoint`) is the historical comparison layer over summaries: baseline window against comparison window, regression thresholds, change-point placement from hourly rows.
 
-Day, week and month boundaries are cut in `Time.zone` (`Summary.normalize_period_start`), which in the job process is the host's `config.time_zone`. The dashboard displays everything in that same zone and never in the browser's: `TimeRange` parses custom ranges in it, `render_stimulus_chart` hands its IANA name to the chart controller so axis labels and tooltips are formatted in it, and every timestamp helper and `to_s` formats the `Time.zone`-aware value ActiveRecord returns. `TimeRange.aggregation_zone_label` and `aggregation_zone_short_label` name that zone on every chart. Decision 0020 has the reasoning and the one assumption it rests on.
+Day, week and month boundaries are cut in `RailsPulse.time_zone` (`Summary.normalize_period_start`): Rails Pulse's `config.time_zone` when set, otherwise `Time.zone`. The engine's controllers, `RailsPulse::ApplicationJob` and the `backfill_summaries` and `status` tasks run inside `RailsPulse.with_time_zone`, so `Time.zone` there is the same zone. The dashboard displays everything in that zone and never in the browser's: `TimeRange` parses custom ranges in it, `render_stimulus_chart` hands its IANA name to the chart controller so axis labels and tooltips are formatted in it, and every timestamp helper and `to_s` formats the `Time.zone`-aware value ActiveRecord returns. `TimeRange.aggregation_zone_label` and `aggregation_zone_short_label` name that zone on every chart. Decision 0020 has the reasoning and the one assumption it rests on.
 
 ## Dashboard
 
@@ -69,7 +69,7 @@ Controllers under `app/controllers/rails_pulse/` read summaries through `Tables:
 
 ## Schema check
 
-`RailsPulse::SchemaCheck` (`lib/rails_pulse/schema_check.rb`) runs once per process on first write or render. Missing tables or `SENTINEL_COLUMNS` pause tracking after one warning and make `ApplicationController` render `shared/schema_outdated` with 503 (decision 0012). `rails rails_pulse:status` (`lib/rails_pulse/tasks/status_reporter.rb`) reports the same plus migrations, route backfill and initializer state, exiting 1 when action is needed. It then reports how the install is run (hours `SummaryJob` skipped, the latest `CleanupRun` event `CleanupService` records after each run, hourly summary retention, job tracking) as suggestions that never change the exit status.
+`RailsPulse::SchemaCheck` (`lib/rails_pulse/schema_check.rb`) runs once per process on first write or render. Missing tables or `SENTINEL_COLUMNS` pause tracking after one warning and make `ApplicationController` render `shared/schema_outdated` with 503 (decision 0012). `rails rails_pulse:status` (`lib/rails_pulse/tasks/status_reporter.rb`) reports the same plus migrations, route backfill and initializer state, exiting 1 when action is needed. It then reports how the install is run (hours `SummaryJob` skipped, a newest day summary that does not start at midnight in `RailsPulse.time_zone`, the latest `CleanupRun` event `CleanupService` records after each run, hourly summary retention, job tracking) as suggestions that never change the exit status.
 
 ## Standalone server
 

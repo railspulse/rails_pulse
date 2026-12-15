@@ -117,7 +117,8 @@ module RailsPulse
                   :schema_check_enabled,
                   :baseline_window,
                   :comparison_window,
-                  :hourly_summary_retention
+                  :hourly_summary_retention,
+                  :time_zone
 
     # Two credentials, so a token handed to a coding agent cannot write.
     # api_token reads the JSON API; deployment_token records deployment
@@ -301,6 +302,10 @@ module RailsPulse
 
       # Dashboard settings
       @mount_dashboard = true
+      # The zone summaries are cut in and the dashboard and API display.
+      # nil follows Time.zone, which is the host's config.time_zone unless
+      # something sets it per request or per job.
+      @time_zone = nil
       @return_to_app_url = "/"
       @logger = nil
 
@@ -354,6 +359,14 @@ module RailsPulse
       # validated against defaults — only when the user explicitly enables
       # authentication without configuring a method.
       validate_configuration!
+    end
+
+    # The configured zone as an ActiveSupport::TimeZone, or nil when Rails
+    # Pulse follows Time.zone.
+    def resolved_time_zone
+      return if @time_zone.nil?
+
+      @time_zone.is_a?(ActiveSupport::TimeZone) ? @time_zone : ActiveSupport::TimeZone[@time_zone]
     end
 
     # Custom setters for thresholds with validation to prevent SQL injection
@@ -422,6 +435,7 @@ module RailsPulse
       validate_default_disabled_tags!
       validate_job_settings!
       validate_dashboard_settings!
+      validate_time_zone!
       validate_tracking_settings!
       validate_exception_settings!
       validate_api_settings!
@@ -639,6 +653,15 @@ module RailsPulse
       unless @return_to_app_url.nil? || (@return_to_app_url.is_a?(String) && @return_to_app_url.present?)
         raise ArgumentError, "return_to_app_url must be a non-empty string or nil, got #{@return_to_app_url.inspect}"
       end
+    end
+
+    def validate_time_zone!
+      return if @time_zone.nil?
+      return if @time_zone.is_a?(ActiveSupport::TimeZone)
+      return if @time_zone.is_a?(String) && ActiveSupport::TimeZone[@time_zone]
+
+      raise ArgumentError, "time_zone must be nil or a zone name ActiveSupport::TimeZone recognises " \
+        "(\"UTC\", \"Pacific Time (US & Canada)\", \"America/Los_Angeles\"), got #{@time_zone.inspect}"
     end
 
     def validate_tracking_settings!

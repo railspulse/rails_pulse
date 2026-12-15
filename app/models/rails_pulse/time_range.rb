@@ -13,10 +13,10 @@ module RailsPulse
   #   5. Global filters (session[:global_filters]["start_time"/"end_time"])
   #   6. Default (default_key)
   #
-  # Every input is parsed in Time.zone, matching how Summary rows are
-  # bucketed — parsing a custom-range string in any other zone would
-  # misinterpret the intended instant whenever that zone differs from
-  # Time.zone, silently resolving to the wrong window.
+  # Every input is parsed in Time.zone, which the engine's controllers set to
+  # RailsPulse.time_zone, matching how Summary rows are bucketed — parsing a
+  # custom-range string in any other zone would misinterpret the intended
+  # instant, silently resolving to the wrong window.
   class TimeRange
     Result = Struct.new(
       :window, :table_window, :period_type, :selected_time_range,
@@ -44,14 +44,14 @@ module RailsPulse
 
     # Human-readable label for the zone daily/weekly/monthly summaries are
     # bucketed in and custom ranges are rounded in (see class comment above)
-    # — the host app's config.time_zone, not the browser's zone. "UTC" or,
-    # e.g., "Eastern Time (US & Canada) (UTC-04:00)".
+    # — RailsPulse.time_zone, not the browser's zone. "UTC" or, e.g.,
+    # "Eastern Time (US & Canada) (UTC-04:00)".
     #
-    # This reads the Time.zone of the current dashboard request and assumes
-    # it is the zone SummaryJob ran under. That holds when both use
-    # config.time_zone (decision 0020). A host that overrides Time.zone per
-    # request for the dashboard as well would see a label that names the
-    # display zone while the daily buckets were still cut in the job's zone.
+    # This reads the Time.zone of the current dashboard request, which the
+    # engine's controllers set from config.time_zone. With config.time_zone
+    # unset it is whatever the request runs under, so a host that sets
+    # Time.zone per request for the dashboard would see a label naming that
+    # zone while the daily buckets were cut in the job's zone (decision 0020).
     def self.aggregation_zone_label
       return "UTC" if utc_zone?
       "#{Time.zone.name} (UTC#{Time.zone.now.formatted_offset})"

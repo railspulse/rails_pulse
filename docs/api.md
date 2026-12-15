@@ -103,7 +103,7 @@ header.
   counters cached on the job row, plus the raw runs recorded since the last summarized period.
   Windowed figures are in each row's `stats`; the top-level counters stay lifetime totals, and
   `status=failed` keeps jobs that failed inside the window. `meta.window` reports the bounds
-  actually read (widened to the period boundaries it touches, in `config.time_zone`), the
+  actually read (widened to the period boundaries it touches, in Rails Pulse's `config.time_zone`, or the app's when that is unset), the
   summary granularity, `summarized_through`, and `live_from` when recent runs were counted raw.
   A window that starts before `config.hourly_summary_retention` is read from daily rows for its
   whole length.

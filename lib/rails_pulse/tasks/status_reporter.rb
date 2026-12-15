@@ -41,6 +41,12 @@ module RailsPulse
 
       # Returns true when nothing needs attention.
       def report
+        RailsPulse.with_time_zone { report_in_zone }
+      end
+
+      private
+
+      def report_in_zone
         output.puts "Rails Pulse #{RailsPulse::VERSION}"
         output.puts
 
@@ -63,8 +69,6 @@ module RailsPulse
 
         @actions.empty?
       end
-
-      private
 
       def action(text)
         @actions << text
@@ -237,6 +241,7 @@ module RailsPulse
           output.puts "Summaries:  last generated #{time_ago(last)}"
         end
         print_hourly_coverage
+        print_day_boundaries
       rescue StandardError => e
         output.puts "Summaries:  could not check (#{e.class}: #{e.message})"
       end
@@ -261,6 +266,30 @@ module RailsPulse
           suggest "RailsPulse::SummaryJob skipped #{missing} hour(s) in the last #{span}. Check its schedule; " \
                   "rails rails_pulse:backfill_summaries fills the gaps."
         end
+      end
+
+      # The newest day summary should start at midnight in RailsPulse.time_zone.
+      # When it does not, SummaryJob cut it in another zone: config.time_zone
+      # changed since that midnight, or, with it unset, the job and this
+      # process run under different Time.zone values.
+      def print_day_boundaries
+        latest = RailsPulse::Summary.overall_requests.where(period_type: "day").maximum(:period_start)
+        return if latest.nil?
+
+        local = latest.in_time_zone(RailsPulse.time_zone)
+        return if local == local.beginning_of_day
+
+        zone = RailsPulse.time_zone.name
+        output.puts "            daily: the latest day starts at #{local.strftime('%H:%M')} in #{zone}, not midnight"
+        suggest(
+          if config.time_zone
+            "Day summaries up to #{local.to_date} were cut at another zone's midnight. If config.time_zone changed " \
+            "recently, this clears after RailsPulse::SummaryJob's next midnight run in #{zone}; earlier days keep their old boundaries."
+          else
+            "The latest day summary starts at #{local.strftime('%H:%M')} in #{zone}, so RailsPulse::SummaryJob runs in a " \
+            "different time zone from this process. Set config.time_zone in config/initializers/rails_pulse.rb so both use one zone."
+          end
+        )
       end
 
       def print_retention

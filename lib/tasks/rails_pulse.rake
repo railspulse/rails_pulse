@@ -134,32 +134,35 @@ end
 namespace :rails_pulse do
   desc "Backfill summary data from existing requests and operations"
   task backfill_summaries: :environment do
-    puts "Starting Rails Pulse summary backfill..."
+    # Day boundaries in the zone SummaryJob cuts them in.
+    RailsPulse.with_time_zone do
+      puts "Starting Rails Pulse summary backfill..."
 
-    # Find earliest data
-    earliest_request = RailsPulse::Request.minimum(:occurred_at)
-    earliest_operation = RailsPulse::Operation.minimum(:occurred_at)
+      # Find earliest data
+      earliest_request = RailsPulse::Request.minimum(:occurred_at)
+      earliest_operation = RailsPulse::Operation.minimum(:occurred_at)
 
-    historical_start_time = if earliest_request && earliest_operation
-      [ earliest_request, earliest_operation ].min.beginning_of_day
-    elsif earliest_request
-      earliest_request.beginning_of_day
-    elsif earliest_operation
-      earliest_operation.beginning_of_day
-    else
-      puts "No Rails Pulse data found - skipping summary generation"
-      next
+      historical_start_time = if earliest_request && earliest_operation
+        [ earliest_request, earliest_operation ].min.beginning_of_day
+      elsif earliest_request
+        earliest_request.beginning_of_day
+      elsif earliest_operation
+        earliest_operation.beginning_of_day
+      else
+        puts "No Rails Pulse data found - skipping summary generation"
+        next
+      end
+
+      historical_end_time = Time.current
+
+      # Generate hourly and daily summaries from beginning of data
+      puts "\nCreating hourly and daily summaries from #{historical_start_time.strftime('%B %d, %Y')} to #{historical_end_time.strftime('%B %d, %Y')}"
+      RailsPulse::BackfillSummariesJob.perform_now(historical_start_time, historical_end_time, [ "hour", "day" ])
+
+      puts "\nSummary backfill completed!"
+      puts "Total summaries: #{RailsPulse::Summary.count}"
+      puts "\nTo keep summaries up to date, schedule RailsPulse::SummaryJob to run hourly"
     end
-
-    historical_end_time = Time.current
-
-    # Generate hourly and daily summaries from beginning of data
-    puts "\nCreating hourly and daily summaries from #{historical_start_time.strftime('%B %d, %Y')} to #{historical_end_time.strftime('%B %d, %Y')}"
-    RailsPulse::BackfillSummariesJob.perform_now(historical_start_time, historical_end_time, [ "hour", "day" ])
-
-    puts "\nSummary backfill completed!"
-    puts "Total summaries: #{RailsPulse::Summary.count}"
-    puts "\nTo keep summaries up to date, schedule RailsPulse::SummaryJob to run hourly"
   end
 
   desc "Record a deployment event. Usage: rake rails_pulse:record_deployment[revision]"

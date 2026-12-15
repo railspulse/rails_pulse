@@ -11,6 +11,12 @@ RailsPulse.configure do |config|
   # threads, so write inline there to keep the writer off the test's connection.
   config.async = false if Rails.env.test?
 
+  # The time zone daily, weekly and monthly summaries are cut in, and the zone the
+  # dashboard and API show times in. Leave it unset to follow the app's
+  # config.time_zone; set it to keep the app on UTC while reading Rails Pulse in your
+  # own zone. Days summarized before a change keep the old zone's midnight.
+  # config.time_zone = "Pacific Time (US & Canada)"
+
   # ====================================================================================================
   #                                               THRESHOLDS
   # ====================================================================================================
