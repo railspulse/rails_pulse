@@ -387,6 +387,19 @@ class RailsPulse::OperationTest < ActiveSupport::TestCase
     assert_equal "SELECT * FROM widgets WHERE id = ?", RailsPulse::Operation.order(:id).last.label
   end
 
+  test "persist_bulk normalizes only the SQL the caller has not already normalized" do
+    request = rails_pulse_requests(:users_request_1)
+    known = "SELECT * FROM widgets WHERE id = 7"
+    unknown = "SELECT * FROM gadgets WHERE id = 8"
+    ops = [ known, unknown ].map { |sql| bulk_operation(operation_type: "sql", label: nil, actual_sql: sql) }
+    RailsPulse::SqlQueryNormalizer.expects(:normalize).with(unknown).once.returns("SELECT * FROM gadgets WHERE id = ?")
+
+    RailsPulse::Operation.persist_bulk(ops, { request_id: request.id }, { known => "SELECT * FROM widgets WHERE id = ?" })
+
+    assert_equal [ "SELECT * FROM widgets WHERE id = ?", "SELECT * FROM gadgets WHERE id = ?" ],
+      RailsPulse::Operation.order(:id).last(2).map { |op| op.query.normalized_sql }
+  end
+
   test "persist_bulk logs dropped rows once per batch" do
     request = rails_pulse_requests(:users_request_1)
     ops = [

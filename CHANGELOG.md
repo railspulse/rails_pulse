@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recording long SQL that contains non-ASCII text (an accented name in a literal or comment) no longer slows down quadratically with its length, and each distinct statement in a request is now normalized once instead of at least twice, so tracking query-heavy requests costs less (#497).
 - The P95 cards on the dashboard and the Routes, Queries and Jobs pages now show the P95 of every request in the window, to within about 5%, instead of an average of each period's P95, which read low when slow requests clustered in some routes or days.
 - On phones and tablets, request and job run pages no longer split names mid-word, run the last two trace axis labels together, or squeeze the operations timeline to a sliver.
 - The JSON API's controller action filters (`route` on queries and requests, `search` and `controller_action` on routes) now accept a Ruby controller name such as `Api::V1::ClientsController#search` as well as the recorded `api/v1/clients#search`, so the CLI and MCP tools find an endpoint by the name it has in the code (#480).
