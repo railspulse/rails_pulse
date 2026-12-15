@@ -633,6 +633,129 @@ module RailsPulse
       assert_predicate result, :valid_encoding?
     end
 
+    # Scanner Boundaries
+
+    # The characters at each end of the identifier ranges, then the ones just
+    # outside them. A backtick also borders a-z but opens a quoted identifier.
+    WORD_EDGES = %w[0 9 A Z a z _].freeze
+    NON_WORD_EDGES = [ "/", ":", "@", "[", "{" ].freeze
+
+    test "normalize reads a letter before a quote as a string prefix only when it starts a word" do
+      (WORD_EDGES + [ "$" ]).each do |char|
+        assert_normalizes({ "SELECT #{char}E'x'" => "SELECT #{char}E?", "SELECT #{char}U&'x'" => "SELECT #{char}U&?" }, "postgresql")
+      end
+      NON_WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}E'x'" => "SELECT #{char}?", "SELECT #{char}U&'x'" => "SELECT #{char}?" }, "postgresql")
+      end
+    end
+
+    test "normalize collapses an IN list only when IN starts a word" do
+      WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}in(1, 2)" => "SELECT #{char}in(?, ?)" }, "postgresql")
+      end
+      NON_WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}in(1, 2)" => "SELECT #{char}IN (?)" }, "postgresql")
+      end
+    end
+
+    test "normalize handles prefixes and keywords at the very start of the statement" do
+      assert_normalizes({
+        "N'a' = name" => "? = name",
+        "U&'a' = name" => "? = name",
+        "in (1, 2)" => "IN (?)",
+        "values (1), (2) returning id" => "values (?) returning id"
+      }, "postgresql")
+    end
+
+    test "normalize does not mistake a column named u for a Unicode string prefix" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE u='x' AND id = 1" => "SELECT * FROM t WHERE u=? AND id = ?",
+        "SELECT u&15 FROM t WHERE name = 'x'" => "SELECT u&? FROM t WHERE name = ?",
+        "SELECT a&'x'" => "SELECT a&?",
+        "SELECT U&'unterminated" => "SELECT U&'unterminated",
+        "SELECT E'unterminated" => "SELECT E'unterminated"
+      }, "postgresql")
+    end
+
+    test "normalize honours backslash escapes in a lowercase e-string" do
+      assert_normalizes({ "SELECT e'it\\'s' AND id = 1" => "SELECT ? AND id = ?" }, "postgresql")
+    end
+
+    test "normalize replaces empty and quote-only literals" do
+      assert_normalizes({
+        "SELECT '', E'', U&''" => "SELECT ?, ?, ?",
+        "SELECT ''''" => "SELECT ?"
+      }, "postgresql")
+    end
+
+    test "normalize does not pair a bind marker with a later dollar quote" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE id = $1 AND body = $$x$$" => "SELECT * FROM t WHERE id = $? AND body = ?"
+      }, "postgresql")
+    end
+
+    test "normalize keeps a double-quoted identifier up to the length cap" do
+      longest = "a" * 256
+
+      assert_normalizes({
+        %(SELECT "#{longest}") => %(SELECT "#{longest}"),
+        %(SELECT "#{longest}a") => "SELECT ?",
+        %(SELECT "t.a") => %(SELECT "t.a"),
+        %(SELECT "") => "SELECT ?"
+      }, "postgresql")
+    end
+
+    test "normalize redacts a double-quoted value that follows an unterminated backtick" do
+      assert_normalizes({ %(SELECT `x "secret value") => "SELECT `x ?" }, "postgresql")
+    end
+
+    test "normalize collapses multi-row VALUES without a space or in lower case" do
+      assert_normalizes({
+        "INSERT INTO t (a) VALUES(1),(2) RETURNING id" => "INSERT INTO t (a) VALUES(?) RETURNING id",
+        "INSERT INTO t (a) values (1), (2)" => "INSERT INTO t (a) values (?)",
+        "INSERT INTO t (a) VALUES (1)ON CONFLICT DO NOTHING" => "INSERT INTO t (a) VALUES (?)ON CONFLICT DO NOTHING",
+        "INSERT INTO t (a) VALUES (1), (2)ON CONFLICT DO NOTHING" => "INSERT INTO t (a) VALUES (?)ON CONFLICT DO NOTHING",
+        "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = COALESCE(t.b, (SELECT 2))" =>
+          "INSERT INTO t (a) VALUES (?) ON CONFLICT (a) DO UPDATE SET b = COALESCE(t.b, (SELECT ?))"
+      }, "postgresql")
+    end
+
+    test "normalize keeps a digit that ends a multibyte identifier" do
+      assert_normalizes({ "SELECT café2 FROM t WHERE id = 2" => "SELECT café2 FROM t WHERE id = ?" }, "postgresql")
+    end
+
+    test "normalize replaces booleans in any case but not a quoted column of that name" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE a = TRUE AND b = false" => "SELECT * FROM t WHERE a = ? AND b = ?",
+        "SELECT * FROM t WHERE `true` = 1" => "SELECT * FROM t WHERE `true` = ?"
+      }, "mysql2")
+    end
+
+    test "normalize tells an IN subquery from a list by the whole word select" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE id in (select id from u where x in (1, 2))" =>
+          "SELECT * FROM t WHERE id IN (select id from u where x IN (?))",
+        "SELECT * FROM t WHERE id IN (preselect, 2)" => "SELECT * FROM t WHERE id IN (?)",
+        "SELECT * FROM t WHERE id IN (selected, 2)" => "SELECT * FROM t WHERE id IN (?)"
+      }, "postgresql")
+    end
+
+    test "normalize keeps multibyte text around IN subqueries and VALUES rows" do
+      assert_normalizes({
+        "INSERT INTO café (naïve) VALUES (1), (2)" => "INSERT INTO café (naïve) VALUES (?)",
+        "SELECT café FROM t WHERE id IN (SELECT id FROM naïve WHERE x IN (1, 2))" =>
+          "SELECT café FROM t WHERE id IN (SELECT id FROM naïve WHERE x IN (?))"
+      }, "postgresql")
+    end
+
+    test "normalize collapses irregular whitespace and multi-digit exponents" do
+      assert_normalizes({
+        "  SELECT 1\n" => "SELECT ?",
+        "SELECT * FROM t WHERE a between  1  and  2" => "SELECT * FROM t WHERE a BETWEEN ? AND ?",
+        "SELECT 15e10, 1.55e10" => "SELECT ?, ?"
+      }, "postgresql")
+    end
+
     # Edge Cases
 
     test "normalize handles edge cases gracefully" do
