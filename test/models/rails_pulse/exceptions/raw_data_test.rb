@@ -92,6 +92,13 @@ module RailsPulse
         assert_includes output, "HTTP_ACCEPT: text/html\nSERVER_NAME: example.com"
       end
 
+      test "reports the recorded context in occurrence mode" do
+        output = report(@group, occurrence: @occurrence, aggregates: false)
+
+        assert_includes output, "## Context (filtered)"
+        assert_includes output, %("user_id": 42)
+      end
+
       test "omits aggregate sections when aggregates are disabled" do
         output = report(@group, occurrence: @occurrence, aggregates: false)
 

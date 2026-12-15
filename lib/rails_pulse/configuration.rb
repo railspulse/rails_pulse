@@ -87,6 +87,7 @@ module RailsPulse
                   :capture_exception_params,
                   :exception_message_filter,
                   :exception_request_headers,
+                  :exception_context,
                   :capture_actual_sql,
                   :custom_asset_patterns,
                   :mount_path,
@@ -129,7 +130,8 @@ module RailsPulse
 
     # What the JSON API, and so the CLI and MCP server, does with fields that
     # hold free text recorded from the app (exception and job error messages,
-    # request URLs and parameters). :redact replaces each stored value with
+    # request URLs and parameters, what config.exception_context returned).
+    # :redact replaces each stored value with
     # RailsPulse::Api::V1::FreeText::MARKER, whatever was sanitized when it
     # was written.
     API_FREE_TEXT_MODES = %i[include redact].freeze
@@ -247,6 +249,9 @@ module RailsPulse
       # the built-in filter_parameters redaction. nil means no extra filtering.
       @exception_message_filter = nil
       @exception_request_headers = DEFAULT_EXCEPTION_REQUEST_HEADERS.dup
+      # Optional host hook that receives the controller of a failing request
+      # and returns a Hash to store with the occurrence (user id, account, …).
+      @exception_context = nil
       # Off by default — actual_sql contains unparameterized SQL on mysql2
       # (prepared_statements: false) and PG behind PgBouncer transaction mode.
       # Inline literals (emails, passwords) would be stored in plaintext.
@@ -662,6 +667,10 @@ module RailsPulse
       unless @exception_request_headers.is_a?(Array) &&
              @exception_request_headers.all? { |name| (name.is_a?(String) || name.is_a?(Symbol)) && name.to_s.strip.present? }
         raise ArgumentError, "exception_request_headers must be an array of header names (\"HTTP_ACCEPT\" or \"Accept\"), got #{@exception_request_headers.inspect}"
+      end
+
+      if @exception_context && !@exception_context.respond_to?(:call)
+        raise ArgumentError, "exception_context must respond to #call (a proc or lambda taking the controller and returning a Hash), got #{@exception_context.class}"
       end
     end
 

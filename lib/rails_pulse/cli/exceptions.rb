@@ -104,6 +104,7 @@ module RailsPulse
             say "  Deploy:   #{occurrence["deploy_sha"]}" if occurrence["deploy_sha"]
             say "  Params:   #{occurrence["request_params"].to_json}" if occurrence["request_params"]
             say "  Headers:  #{occurrence["request_headers"].to_json}" if occurrence["request_headers"]
+            say "  Context:  #{occurrence["context"].to_json}" if occurrence["context"]
             say "  Message:  #{occurrence["message"]}" if occurrence["message"] && occurrence["message"] != group["message"]
             Array(occurrence["backtrace"]).each do |frame|
               location = frame.is_a?(Hash) ? "#{frame["file"]}:#{frame["line"]}#{frame["method"] ? " in #{frame["method"]}" : ""}" : frame.to_s

@@ -314,7 +314,7 @@ module RailsPulse
           "occurrences" => [ { "occurred_at" => "t1", "request_method" => "POST", "request_url" => "/calc",
                                "environment" => "production", "request_params" => { "n" => "0" },
                                "request_kind" => "turbo_stream", "turbo_frame" => "calculator",
-                               "referrer" => "https://example.com/calc",
+                               "referrer" => "https://example.com/calc", "context" => { "user_id" => 7 },
                                "request_headers" => { "HTTP_ACCEPT" => "text/vnd.turbo-stream.html" },
                                "backtrace" => [ { "file" => "app/services/calc.rb", "line" => 7, "method" => "divide" },
                                                 { "file" => "gems/x.rb", "line" => 1, "method" => "call" } ] } ]
@@ -329,6 +329,7 @@ module RailsPulse
         assert_includes out, "Sent as:  turbo_stream #calculator"
         assert_includes out, "Referrer: https://example.com/calc"
         assert_includes out, 'Headers:  {"HTTP_ACCEPT":"text/vnd.turbo-stream.html"}'
+        assert_includes out, %(Context:  {"user_id":7})
         assert_includes out, "app/services/calc.rb:7 in divide"
         assert_includes out, "gems/x.rb:1"
       end
