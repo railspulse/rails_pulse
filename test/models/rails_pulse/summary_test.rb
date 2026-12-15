@@ -102,10 +102,22 @@ class RailsPulse::SummaryTest < ActiveSupport::TestCase
   test "should normalize period start correctly" do
     time = Time.parse("2024-01-15 14:30:00 UTC")
 
-    assert_equal time.beginning_of_hour, RailsPulse::Summary.normalize_period_start("hour", time)
-    assert_equal time.beginning_of_day, RailsPulse::Summary.normalize_period_start("day", time)
-    assert_equal time.beginning_of_week, RailsPulse::Summary.normalize_period_start("week", time)
-    assert_equal time.beginning_of_month, RailsPulse::Summary.normalize_period_start("month", time)
+    # Periods are cut in RailsPulse.time_zone, which follows Time.zone here,
+    # so the expected boundaries are pinned to the zone they are written in.
+    Time.use_zone("UTC") do
+      assert_equal Time.utc(2024, 1, 15, 14), RailsPulse::Summary.normalize_period_start("hour", time)
+      assert_equal Time.utc(2024, 1, 15), RailsPulse::Summary.normalize_period_start("day", time)
+      assert_equal Time.utc(2024, 1, 15), RailsPulse::Summary.normalize_period_start("week", time)
+      assert_equal Time.utc(2024, 1, 1), RailsPulse::Summary.normalize_period_start("month", time)
+    end
+  end
+
+  test "a plain Time is cut in RailsPulse.time_zone, not the zone it carries" do
+    time = Time.parse("2024-01-15 14:30:00 UTC")
+
+    Time.use_zone("Australia/Melbourne") do
+      assert_equal Time.zone.local(2024, 1, 16), RailsPulse::Summary.normalize_period_start("day", time)
+    end
   end
 
   test "reads a Date as midnight in Time.zone" do
