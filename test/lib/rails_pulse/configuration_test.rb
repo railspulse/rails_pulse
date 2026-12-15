@@ -469,6 +469,24 @@ module RailsPulse
       assert_match "exception_message_filter", error.message
     end
 
+    test "exception_context defaults to nil" do
+      assert_nil Configuration.new.exception_context
+    end
+
+    test "validate_configuration! accepts a callable exception_context" do
+      config = build_config { self.exception_context = ->(controller) { { controller: controller.class.name } } }
+
+      assert_respond_to config.exception_context, :call
+    end
+
+    test "validate_configuration! raises for a non-callable exception_context" do
+      config = Configuration.new
+      config.exception_context = { user_id: 1 }
+
+      error = assert_raises(ArgumentError) { config.validate_configuration! }
+      assert_match "exception_context", error.message
+    end
+
     test "validate_configuration! raises for invalid authentication_method type" do
       config = Configuration.new
       config.instance_variable_set(:@authentication_method, 42)

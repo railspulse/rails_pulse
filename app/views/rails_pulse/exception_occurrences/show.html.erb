@@ -29,6 +29,19 @@
   </dl>
 <% end %>
 
+<% if @occurrence.context.present? %>
+  <%= render 'rails_pulse/components/panel', title: 'Context' do %>
+    <div class="exception-params mbs-4">
+      <% @occurrence.context.each do |key, value| %>
+        <div class="exception-params__row">
+          <span class="exception-params__key"><%= key %></span>
+          <span class="exception-params__value"><%= value.inspect %></span>
+        </div>
+      <% end %>
+    </div>
+  <% end %>
+<% end %>
+
 <% if @occurrence.request_params.present? %>
   <%= render 'rails_pulse/components/panel', title: 'Request Params' do %>
     <div class="exception-params mbs-4">

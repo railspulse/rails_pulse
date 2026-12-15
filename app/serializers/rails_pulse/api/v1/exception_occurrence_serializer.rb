@@ -14,6 +14,7 @@ module RailsPulse
             request_kind:   occurrence.request_kind,
             turbo_frame:    occurrence.turbo_frame,
             referrer:       FreeText.call(occurrence.referrer),
+            context:        FreeText.call(occurrence.context.presence),
             environment:    occurrence.environment,
             deploy_sha:     occurrence.deploy_sha,
             backtrace:      Array(occurrence.backtrace)

@@ -155,6 +155,17 @@ RailsPulse.configure do |config|
   #   message.gsub(/\b\d{13,16}\b/, "[FILTERED]")   # card-number-shaped digits
   # }
 
+  # Record who hit the error. Called with the controller of each failing request;
+  # return a Hash to store with the occurrence and show on its page. The session
+  # itself is never stored, so return only what identifies the user. The Hash is
+  # run through filter_parameters (a key like "email" is kept as [FILTERED]) and
+  # dropped if it is over 4KB as JSON. Not called for background jobs; if it
+  # raises, the occurrence is stored without context.
+  # config.exception_context = ->(controller) {
+  #   { user_id: controller.current_user&.id }   # Devise
+  #   # { user_id: Current.user&.id }            # Rails 8 authentication generator
+  # }
+
   # How many times an exception group has to fire over the dashboard period
   # before it is called out. These are occurrence counts, not durations.
   # config.exception_thresholds = {
@@ -344,7 +355,8 @@ RailsPulse.configure do |config|
   # is the pre-0.5 name for deployment_token and still works.)
   #
   # api_free_text decides whether api_token reads free text recorded from the app: exception and
-  # job error messages, and the URL and parameters of the request an exception was raised in.
+  # job error messages, and the URL, parameters and exception_context of the request an exception
+  # was raised in.
   # Messages are sanitized when they are written, but :redact holds back whatever was stored, for a
   # token that should see counts, timings and locations only. Each such field then reads
   # "[redacted: config.api_free_text is :redact]"; a field with nothing recorded stays null.

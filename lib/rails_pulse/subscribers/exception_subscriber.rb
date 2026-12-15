@@ -27,6 +27,7 @@ module RailsPulse
           request_method:  @event.payload[:method],
           request_params:  @event.payload[:params],
           request_context: RailsPulse::ExceptionRequestContext.from_headers(@event.payload[:headers], format: @event.payload[:format]),
+          context:         RailsPulse::ExceptionContext.for_controller(@event.payload[:request]&.controller_instance),
           environment:     Rails.env.to_s
         )
       rescue => e

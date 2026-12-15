@@ -38,6 +38,7 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     AddBaselineColumnsToRoutesQueriesAndJobs
     AddHistogramToRailsPulseSummaries
     AddRequestContextToExceptionOccurrences
+    AddContextToExceptionOccurrences
   ].freeze
 
   def setup
@@ -90,6 +91,13 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     run_all_migrations
 
     assert @conn.column_exists?(:rails_pulse_exception_occurrences, :request_context), "request_context missing on exception occurrences"
+  end
+
+  test "upgrade from v0.2.7 adds context to exception occurrences" do
+    load_baseline(RailsPulse::TestSchemas::V027)
+    run_all_migrations
+
+    assert @conn.column_exists?(:rails_pulse_exception_occurrences, :context), "context missing on exception occurrences"
   end
 
   test "upgrade from v0.2.7 adds the baseline columns to routes, queries and jobs" do

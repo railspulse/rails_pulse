@@ -86,6 +86,7 @@ module RailsPulse
                   :track_exceptions,
                   :capture_exception_params,
                   :exception_message_filter,
+                  :exception_context,
                   :capture_actual_sql,
                   :custom_asset_patterns,
                   :mount_path,
@@ -128,7 +129,8 @@ module RailsPulse
 
     # What the JSON API, and so the CLI and MCP server, does with fields that
     # hold free text recorded from the app (exception and job error messages,
-    # request URLs and parameters). :redact replaces each stored value with
+    # request URLs and parameters, what config.exception_context returned).
+    # :redact replaces each stored value with
     # RailsPulse::Api::V1::FreeText::MARKER, whatever was sanitized when it
     # was written.
     API_FREE_TEXT_MODES = %i[include redact].freeze
@@ -236,6 +238,9 @@ module RailsPulse
       # Optional host hook applied to every captured exception message after
       # the built-in filter_parameters redaction. nil means no extra filtering.
       @exception_message_filter = nil
+      # Optional host hook that receives the controller of a failing request
+      # and returns a Hash to store with the occurrence (user id, account, …).
+      @exception_context = nil
       # Off by default — actual_sql contains unparameterized SQL on mysql2
       # (prepared_statements: false) and PG behind PgBouncer transaction mode.
       # Inline literals (emails, passwords) would be stored in plaintext.
@@ -646,6 +651,10 @@ module RailsPulse
 
       if @exception_message_filter && !@exception_message_filter.respond_to?(:call)
         raise ArgumentError, "exception_message_filter must respond to #call (a proc or lambda taking the message and the exception), got #{@exception_message_filter.class}"
+      end
+
+      if @exception_context && !@exception_context.respond_to?(:call)
+        raise ArgumentError, "exception_context must respond to #call (a proc or lambda taking the controller and returning a Hash), got #{@exception_context.class}"
       end
     end
 

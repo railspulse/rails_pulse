@@ -85,6 +85,13 @@ module RailsPulse
         assert_includes output, "- Referrer (filtered): https://example.com/posts?page=2"
       end
 
+      test "reports the recorded context in occurrence mode" do
+        output = report(@group, occurrence: @occurrence, aggregates: false)
+
+        assert_includes output, "## Context (filtered)"
+        assert_includes output, %("user_id": 42)
+      end
+
       test "omits aggregate sections when aggregates are disabled" do
         output = report(@group, occurrence: @occurrence, aggregates: false)
 

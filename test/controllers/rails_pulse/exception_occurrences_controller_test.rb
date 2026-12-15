@@ -68,6 +68,20 @@ class RailsPulse::ExceptionOccurrencesControllerTest < ActionDispatch::Integrati
     assert_select "dt", text: "Referrer", count: 0
   end
 
+  test "show displays the context the app recorded" do
+    get rails_pulse.exception_occurrence_path(@group, @occurrence)
+
+    assert_select ".exception-params__key", text: "user_id"
+    assert_select ".exception-params__value", text: "42"
+    assert_select ".exception-params__key", text: "account"
+  end
+
+  test "show omits the context panel when nothing was recorded" do
+    get rails_pulse.exception_occurrence_path(@group, rails_pulse_exception_occurrences(:occurrence_two))
+
+    assert_select ".exception-params__key", text: "user_id", count: 0
+  end
+
   test "show works for occurrence without params" do
     occurrence = rails_pulse_exception_occurrences(:occurrence_two)
 
