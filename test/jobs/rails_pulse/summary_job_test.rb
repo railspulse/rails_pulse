@@ -175,6 +175,41 @@ module RailsPulse
       travel_back
     end
 
+    test "a scheduled run writes the day summary at midnight in config.time_zone" do
+      tokyo_midnight = Time.utc(2024, 3, 3, 15)  # March 4 00:00 in Tokyo
+
+      with_configuration(time_zone: "Asia/Tokyo") do
+        Time.use_zone("UTC") do
+          travel_to tokyo_midnight - 5.hours do
+            create_request_with_operation(duration: 100)
+          end
+
+          travel_to tokyo_midnight + 65.minutes
+          SummaryJob.perform_now
+        end
+      end
+
+      days = RailsPulse::Summary.where(period_type: "day", summarizable_type: "RailsPulse::Request")
+
+      assert_equal 1, days.find_by(period_start: Time.utc(2024, 3, 2, 15))&.count
+      assert days.all? { |day| day.period_start.utc.hour == 15 }, "every day row starts at midnight in Tokyo"
+    end
+
+    test "with config.time_zone unset, a run at the same instant is not a midnight run" do
+      tokyo_midnight = Time.utc(2024, 3, 3, 15)
+
+      Time.use_zone("UTC") do
+        travel_to tokyo_midnight - 5.hours do
+          create_request_with_operation(duration: 100)
+        end
+
+        travel_to tokyo_midnight + 65.minutes
+        SummaryJob.perform_now
+      end
+
+      assert_not RailsPulse::Summary.exists?(period_type: "day")
+    end
+
     test "perform does not run daily summary when target_hour is not midnight" do
       non_midnight = Time.zone.parse("2024-03-04 14:00:00")  # 2 PM
 

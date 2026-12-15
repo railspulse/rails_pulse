@@ -225,6 +225,19 @@ class RailsPulse::DashboardControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "charts name config.time_zone while the app stays on UTC (#403)" do
+    with_configuration(time_zone: "Asia/Tokyo") do
+      Time.use_zone("UTC") do
+        get rails_pulse.root_path
+
+        assert_response :success
+        assert_select "h2", text: /Response Time Percentiles.*JST/m
+        assert_includes response.body, "Asia/Tokyo"
+        assert_equal "UTC", Time.zone.name
+      end
+    end
+  end
+
   test "needs attention explains what counts as slow" do
     get rails_pulse.root_path
 
