@@ -617,6 +617,49 @@ module RailsPulse
       assert_nothing_raised { config.validate_configuration! }
     end
 
+    # Time Zone Tests
+
+    test "time_zone defaults to nil, following Time.zone" do
+      config = Configuration.new
+
+      assert_nil config.time_zone
+      assert_nil config.resolved_time_zone
+    end
+
+    test "time_zone accepts a Rails zone name, an IANA name or a TimeZone" do
+      [ "Pacific Time (US & Canada)", "America/Los_Angeles", ActiveSupport::TimeZone["Asia/Tokyo"] ].each do |zone|
+        config = build_config { self.time_zone = zone }
+
+        assert_kind_of ActiveSupport::TimeZone, config.resolved_time_zone
+      end
+    end
+
+    test "time_zone resolves a name to its zone" do
+      config = build_config { self.time_zone = "Asia/Tokyo" }
+
+      assert_equal "Asia/Tokyo", config.resolved_time_zone.tzinfo.name
+    end
+
+    test "validate_configuration! raises for an unknown zone name" do
+      error = assert_raises ArgumentError do
+        build_config { self.time_zone = "Mars/Olympus_Mons" }
+      end
+
+      assert_includes error.message, "time_zone"
+    end
+
+    test "validate_configuration! raises for a zone given as an offset number" do
+      assert_raises ArgumentError do
+        build_config { self.time_zone = -8 }
+      end
+    end
+
+    test "validate_configuration! raises for an empty zone name" do
+      assert_raises ArgumentError do
+        build_config { self.time_zone = "" }
+      end
+    end
+
     test "async_queue_size defaults to 1000" do
       config = Configuration.new
 

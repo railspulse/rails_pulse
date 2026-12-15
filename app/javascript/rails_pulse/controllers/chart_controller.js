@@ -319,9 +319,7 @@ export default class extends Controller {
       const revision = params?.data?.revision
       if (typeof timestamp !== 'number') return ''
 
-      const timeString = new Date(timestamp).toLocaleTimeString('en-US', {
-        hour: '2-digit', minute: '2-digit', hour12: false
-      })
+      const timeString = this.formatHourMinute(new Date(timestamp))
 
       if (!revision) return `{time|${timeString}}`
       return `{time|${timeString}}\n{revision|${revision}}`
@@ -371,9 +369,7 @@ export default class extends Controller {
           const revision = params?.data?.revision || params.name
           const startedAt = params?.data?.started_at
           if (!startedAt) return revision
-          const date = new Date(startedAt).toLocaleString('en-US', {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-          })
+          const date = this.withZoneSuffix(this.formatDailyDateTime(new Date(startedAt)))
           return `<strong>Deploy</strong><br/><code style="font-size:11px">${revision}</code><br/>${date}<br/><span style="font-size:10px;opacity:0.7">Click to copy SHA</span>`
         }
       }

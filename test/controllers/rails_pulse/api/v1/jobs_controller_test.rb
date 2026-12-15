@@ -277,6 +277,22 @@ module RailsPulse
                        body["meta"]["window"]["since"]
         end
 
+        test "a window is widened to config.time_zone's period boundaries while the app stays on UTC" do
+          tokyo = ActiveSupport::TimeZone["Asia/Tokyo"]
+          day_start = 10.days.ago.in_time_zone(tokyo).beginning_of_day
+
+          with_configuration(time_zone: "Asia/Tokyo") do
+            Time.use_zone("UTC") do
+              get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+                params: { since: (day_start + 5.hours).utc.iso8601, until: (day_start + 20.hours).utc.iso8601 }
+            end
+          end
+          body = JSON.parse(response.body)
+
+          assert_equal "day", body["meta"]["window"]["period_type"]
+          assert_equal day_start.utc.iso8601, body["meta"]["window"]["since"]
+        end
+
         # Summaries are written after each period ends, so the most recent runs
         # are in no summary yet. They are counted from the raw rows rather than
         # left out of a window that ends now.

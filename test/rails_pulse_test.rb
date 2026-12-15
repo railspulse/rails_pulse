@@ -240,4 +240,43 @@ class RailsPulseTest < ActiveSupport::TestCase
     Rails.logger = original
     RailsPulse.instance_variable_set(:@logger, nil)
   end
+
+  # Time Zone
+
+  test "time_zone follows Time.zone when config.time_zone is unset" do
+    Time.use_zone("Europe/London") do
+      assert_equal "Europe/London", RailsPulse.time_zone.tzinfo.name
+    end
+  end
+
+  test "time_zone is config.time_zone whatever Time.zone is" do
+    RailsPulse.configuration.time_zone = "Asia/Tokyo"
+
+    Time.use_zone("UTC") do
+      assert_equal "Asia/Tokyo", RailsPulse.time_zone.tzinfo.name
+    end
+  end
+
+  test "with_time_zone sets Time.zone to config.time_zone for the block and restores it" do
+    RailsPulse.configuration.time_zone = "Asia/Tokyo"
+
+    Time.use_zone("UTC") do
+      inside = RailsPulse.with_time_zone { Time.zone.tzinfo.name }
+
+      assert_equal "Asia/Tokyo", inside
+      assert_equal "UTC", Time.zone.name
+    end
+  end
+
+  test "with_time_zone leaves Time.zone alone when config.time_zone is unset" do
+    Time.use_zone("Europe/London") do
+      assert_equal "Europe/London", RailsPulse.with_time_zone { Time.zone.tzinfo.name }
+    end
+  end
+
+  test "with_time_zone returns the block's value" do
+    RailsPulse.configuration.time_zone = "Asia/Tokyo"
+
+    assert_equal 42, RailsPulse.with_time_zone { 42 }
+  end
 end

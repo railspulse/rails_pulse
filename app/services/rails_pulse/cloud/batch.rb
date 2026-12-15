@@ -39,7 +39,7 @@ module RailsPulse
           application: application,
           environment: environment,
           installation_id: installation_id,
-          time_zone: Time.zone.tzinfo.name,
+          time_zone: RailsPulse.time_zone.tzinfo.name,
           gem_version: RailsPulse::VERSION,
           rails_version: Rails.version,
           ruby_version: RUBY_VERSION,

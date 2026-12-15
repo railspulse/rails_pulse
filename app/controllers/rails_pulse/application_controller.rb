@@ -14,6 +14,10 @@ module RailsPulse
     # explicit skips.
     protect_from_forgery with: :exception
 
+    # Prepended so every callback, including the ones subclasses prepend,
+    # reads and renders times in the zone summaries are cut in.
+    prepend_around_action :use_rails_pulse_time_zone
+
     before_action :authenticate_rails_pulse_user!
     before_action :require_current_schema!
     before_action :set_onboarding_state
@@ -98,6 +102,10 @@ module RailsPulse
     end
 
     private
+
+    def use_rails_pulse_time_zone(&action)
+      RailsPulse.with_time_zone(&action)
+    end
 
     # The range a page shows when the session holds no time range preference.
     # Pages that resolve a time range override it, and the header's time range

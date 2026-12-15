@@ -26,6 +26,16 @@ module RailsPulse
         assert_equal RailsPulse::ApplicationRecord.connection_db_config.adapter, envelope[:database_adapter]
       end
 
+      test "the envelope names config.time_zone, the zone summaries are cut in" do
+        with_configuration(time_zone: "Asia/Tokyo") do
+          Time.use_zone("UTC") do
+            envelope = Batch.envelope(application: "shop", environment: "production", installation_id: "5b0c7e1a-2f3d-4e5a-8b6c-7d8e9f0a1b2c")
+
+            assert_equal "Asia/Tokyo", envelope[:time_zone]
+          end
+        end
+      end
+
       # Calculation Tests
 
       test "items are split into batches of at most 5,000" do

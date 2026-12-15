@@ -39,6 +39,22 @@ module RailsPulse
       end
     end
 
+    # The zone day, week and month summaries are cut in, and the zone the
+    # dashboard, the API and the jobs that write summaries run in:
+    # config.time_zone when set, otherwise Time.zone. Decision 0020.
+    def time_zone
+      configuration&.resolved_time_zone || Time.zone
+    end
+
+    # Runs the block with Time.zone set to config.time_zone, so every
+    # implicit conversion inside it (ActiveRecord timestamps, in_time_zone,
+    # beginning_of_day) agrees with the zone summaries are cut in. Without a
+    # configured zone it runs the block as it is.
+    def with_time_zone(&block)
+      zone = configuration&.resolved_time_zone
+      zone ? Time.use_zone(zone, &block) : yield
+    end
+
     def connects_to
       configuration&.connects_to
     end
