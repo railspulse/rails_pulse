@@ -61,11 +61,20 @@ class RailsPulse::ExceptionOccurrencesControllerTest < ActionDispatch::Integrati
     assert_select "dd code", text: "https://example.com/posts?page=2"
   end
 
+  test "show lists the recorded request headers" do
+    get rails_pulse.exception_occurrence_path(@group, @occurrence)
+
+    assert_includes response.body, "Request Headers"
+    assert_select ".exception-params__key", text: "HTTP_ACCEPT"
+    assert_select ".exception-params__value", text: "text/html"
+  end
+
   test "show omits the sent as and referrer rows when nothing was recorded" do
     get rails_pulse.exception_occurrence_path(@group, rails_pulse_exception_occurrences(:occurrence_two))
 
     assert_select "dt", text: "Sent As", count: 0
     assert_select "dt", text: "Referrer", count: 0
+    assert_not_includes response.body, "Request Headers"
   end
 
   test "show works for occurrence without params" do

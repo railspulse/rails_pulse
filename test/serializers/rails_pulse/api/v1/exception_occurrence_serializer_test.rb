@@ -22,6 +22,7 @@ module RailsPulse
           assert_equal "abc1234", result[:deploy_sha]
           assert_equal "turbo_frame", result[:request_kind]
           assert_equal "post_preview", result[:turbo_frame]
+          assert_equal({ "HTTP_ACCEPT" => "text/html", "SERVER_NAME" => "example.com" }, result[:request_headers])
           assert_equal "https://example.com/posts?page=2", result[:referrer]
           assert_equal 2, result[:backtrace].size
           assert_equal "app/controllers/posts_controller.rb", result[:backtrace].first["file"]
@@ -34,7 +35,8 @@ module RailsPulse
           assert_nil result[:request_url]
           assert_nil result[:referrer]
           assert_nil result[:request_kind]
-          assert_equal %i[id exception_class message occurred_at request_method request_url request_params
+          assert_nil result[:request_headers]
+          assert_equal %i[id exception_class message occurred_at request_method request_url request_params request_headers
                           request_kind turbo_frame referrer environment deploy_sha backtrace], result.keys
         end
 
@@ -48,6 +50,7 @@ module RailsPulse
           assert_equal FreeText::MARKER, result[:request_url]
           assert_equal FreeText::MARKER, result[:request_params]
           assert_equal FreeText::MARKER, result[:referrer]
+          assert_equal FreeText::MARKER, result[:request_headers]
           assert_equal "GET", result[:request_method]
           assert_equal "turbo_frame", result[:request_kind]
           assert_equal "app/controllers/posts_controller.rb", result[:backtrace].first["file"]

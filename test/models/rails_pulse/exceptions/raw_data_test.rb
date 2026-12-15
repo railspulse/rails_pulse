@@ -85,6 +85,13 @@ module RailsPulse
         assert_includes output, "- Referrer (filtered): https://example.com/posts?page=2"
       end
 
+      test "reports the request headers in occurrence mode" do
+        output = report(@group, occurrence: @occurrence, aggregates: false)
+
+        assert_includes output, "## Request headers (filtered)"
+        assert_includes output, "HTTP_ACCEPT: text/html\nSERVER_NAME: example.com"
+      end
+
       test "omits aggregate sections when aggregates are disabled" do
         output = report(@group, occurrence: @occurrence, aggregates: false)
 
@@ -171,6 +178,7 @@ module RailsPulse
         refute_includes output, "- Endpoint:"
         refute_includes output, "- Sent as:"
         refute_includes output, "- Referrer"
+        refute_includes output, "Request headers"
         assert_includes output, "- Environment: production"
       end
 

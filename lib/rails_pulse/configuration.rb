@@ -86,6 +86,7 @@ module RailsPulse
                   :track_exceptions,
                   :capture_exception_params,
                   :exception_message_filter,
+                  :exception_request_headers,
                   :capture_actual_sql,
                   :custom_asset_patterns,
                   :mount_path,
@@ -132,6 +133,15 @@ module RailsPulse
     # RailsPulse::Api::V1::FreeText::MARKER, whatever was sanitized when it
     # was written.
     API_FREE_TEXT_MODES = %i[include redact].freeze
+
+    # Request headers stored with each exception occurrence unless the host
+    # sets config.exception_request_headers. Named by Rack env key; header
+    # names such as "Accept-Language" are accepted too.
+    DEFAULT_EXCEPTION_REQUEST_HEADERS = %w[
+      HTTP_ACCEPT HTTP_ACCEPT_CHARSET HTTP_ACCEPT_ENCODING HTTP_ACCEPT_LANGUAGE
+      HTTP_CACHE_CONTROL HTTP_CONNECTION CONTENT_LENGTH PATH_INFO HTTP_RANGE
+      REQUEST_METHOD REQUEST_PATH SERVER_NAME SERVER_PORT SERVER_PROTOCOL
+    ].freeze
 
     # Override the attr_accessor setter to track explicit assignment.
     # The default (enabled in production) should not trigger a warning
@@ -236,6 +246,7 @@ module RailsPulse
       # Optional host hook applied to every captured exception message after
       # the built-in filter_parameters redaction. nil means no extra filtering.
       @exception_message_filter = nil
+      @exception_request_headers = DEFAULT_EXCEPTION_REQUEST_HEADERS.dup
       # Off by default — actual_sql contains unparameterized SQL on mysql2
       # (prepared_statements: false) and PG behind PgBouncer transaction mode.
       # Inline literals (emails, passwords) would be stored in plaintext.
@@ -646,6 +657,11 @@ module RailsPulse
 
       if @exception_message_filter && !@exception_message_filter.respond_to?(:call)
         raise ArgumentError, "exception_message_filter must respond to #call (a proc or lambda taking the message and the exception), got #{@exception_message_filter.class}"
+      end
+
+      unless @exception_request_headers.is_a?(Array) &&
+             @exception_request_headers.all? { |name| (name.is_a?(String) || name.is_a?(Symbol)) && name.to_s.strip.present? }
+        raise ArgumentError, "exception_request_headers must be an array of header names (\"HTTP_ACCEPT\" or \"Accept\"), got #{@exception_request_headers.inspect}"
       end
     end
 

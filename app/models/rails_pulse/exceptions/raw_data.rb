@@ -42,6 +42,7 @@ module RailsPulse
           deploy_section,
           request_section,
           params_section,
+          headers_section,
           backtrace_section,
           source_section
         ]
@@ -138,6 +139,14 @@ module RailsPulse
         return if params.blank?
 
         section("Request params (filtered)", fenced(JSON.pretty_generate(params), "json"))
+      end
+
+      # Filtered at capture time; see ExceptionRequestContext.
+      def headers_section
+        headers = occurrence&.request_headers
+        return if headers.blank?
+
+        section("Request headers (filtered)", fenced(headers.map { |name, value| "#{name}: #{value}" }.join("\n")))
       end
 
       def backtrace_section

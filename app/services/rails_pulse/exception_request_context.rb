@@ -11,13 +11,28 @@ module RailsPulse
   #   "kind"        - turbo_stream, turbo_frame, turbo_drive, xhr, or the
   #                   request format (html, json, …)
   #   "turbo_frame" - the id of the frame that made the request
+  #   "headers"     - the headers named in config.exception_request_headers,
+  #                   keyed by Rack env name (HTTP_ACCEPT, SERVER_NAME), with
+  #                   credential headers and names matching filter_parameters
+  #                   stored as [FILTERED]
   class ExceptionRequestContext
     TURBO_STREAM_MIME = "text/vnd.turbo-stream.html"
 
     MAX_REFERRER_LENGTH = 2048
     MAX_FIELD_LENGTH    = 255
+    MAX_HEADER_VALUE_LENGTH = 1024
+    MAX_HEADERS = 50
 
-    KEYS = %w[referrer kind turbo_frame].freeze
+    KEYS = %w[referrer kind turbo_frame headers].freeze
+
+    FILTERED = "[FILTERED]".freeze
+
+    # Credentials whose names filter_parameters does not usually match. Their
+    # values are never stored, even when a host lists them.
+    CREDENTIAL_HEADERS = %w[HTTP_AUTHORIZATION HTTP_PROXY_AUTHORIZATION HTTP_COOKIE].freeze
+
+    # A header name as sent ("Accept-Language") rather than a Rack env name.
+    HEADER_NAME = /\A[A-Za-z0-9-]+\z/
 
     # The key=value pairs Rails itself filters in request.filtered_path.
     QUERY_PAIR = /([^&;=]+)=([^&;]*)/
@@ -40,7 +55,8 @@ module RailsPulse
         {
           "referrer"    => relative_to_host(header(headers, "Referer"), header(headers, "Host")),
           "kind"        => kind(headers, format, frame),
-          "turbo_frame" => frame
+          "turbo_frame" => frame,
+          "headers"     => configured_headers(headers).presence
         }.compact
       end
 
@@ -53,7 +69,8 @@ module RailsPulse
         sanitized = {
           "referrer"    => filter_referrer(context["referrer"]),
           "kind"        => cap(context["kind"], MAX_FIELD_LENGTH),
-          "turbo_frame" => cap(context["turbo_frame"], MAX_FIELD_LENGTH)
+          "turbo_frame" => cap(context["turbo_frame"], MAX_FIELD_LENGTH),
+          "headers"     => filter_headers(context["headers"])
         }.compact
 
         sanitized.presence
@@ -66,10 +83,53 @@ module RailsPulse
         KINDS.fetch(kind.to_s) { kind.to_s.upcase }
       end
 
+      # The Rack env name for a header: "Accept-Language" and "HTTP_ACCEPT_LANGUAGE"
+      # both give HTTP_ACCEPT_LANGUAGE, "Content-Length" gives CONTENT_LENGTH.
+      def env_name(name)
+        name = name.to_s.strip
+        return nil if name.empty?
+        return name unless HEADER_NAME.match?(name)
+
+        key = name.upcase.tr("-", "_")
+        ActionDispatch::Http::Headers::CGI_VARIABLES.include?(key) ? key : "HTTP_#{key}"
+      end
+
       private
 
       def header(headers, name)
         headers[name].to_s.strip.presence
+      end
+
+      def configured_headers(headers)
+        Array(RailsPulse.configuration.exception_request_headers).each_with_object({}) do |name, found|
+          key = env_name(name)
+          next if key.nil? || found.key?(key)
+
+          value = header(headers, key) || header(headers, name.to_s.strip)
+          found[key] = value if value
+        end
+      end
+
+      def filter_headers(headers)
+        return nil unless headers.is_a?(Hash)
+
+        filter = parameter_filter
+        kept = {}
+        headers.each do |name, value|
+          break if kept.size >= MAX_HEADERS
+
+          key = cap(env_name(name), MAX_FIELD_LENGTH)
+          value = cap(value, MAX_HEADER_VALUE_LENGTH)
+          next if key.nil? || value.nil?
+
+          kept[key] = CREDENTIAL_HEADERS.include?(key) ? FILTERED : filter.filter(key => value)[key]
+        end
+
+        kept.presence
+      end
+
+      def parameter_filter
+        ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
       end
 
       # A stream submission inside a frame carries both signals; the stream
@@ -120,7 +180,7 @@ module RailsPulse
       end
 
       def filter_query(query)
-        filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+        filter = parameter_filter
         query.gsub(QUERY_PAIR) { filter.filter($1 => $2).first.join("=") }
       end
 

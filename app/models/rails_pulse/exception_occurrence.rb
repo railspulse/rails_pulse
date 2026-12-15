@@ -37,6 +37,13 @@ module RailsPulse
       request_context["turbo_frame"]
     end
 
+    # Header values by Rack env name ("HTTP_ACCEPT" => "text/html"); empty
+    # when none were recorded.
+    def request_headers
+      headers = request_context["headers"]
+      headers.is_a?(Hash) ? headers : {}
+    end
+
     # "Turbo Frame #comments", "Turbo Stream", "HTML"; nil when nothing was recorded.
     def request_kind_label
       label = RailsPulse::ExceptionRequestContext.kind_label(request_kind)

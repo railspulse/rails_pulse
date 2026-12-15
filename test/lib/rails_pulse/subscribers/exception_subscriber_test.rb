@@ -41,6 +41,7 @@ module RailsPulse
         assert_equal "/posts", occurrence.referrer
         assert_equal "turbo_frame", occurrence.request_kind
         assert_equal "post_1", occurrence.turbo_frame
+        assert_equal "text/html", occurrence.request_headers["HTTP_ACCEPT"]
       end
 
       test "process records a Turbo Stream submission" do
