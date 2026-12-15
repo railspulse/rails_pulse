@@ -144,6 +144,37 @@ describe('ChartController', () => {
     })
   })
 
+  describe('deployment markers use the aggregation timezone (#403)', () => {
+    // 17:30 in Los Angeles, 01:30 the next day in UTC
+    const startedAt = '2026-12-11T17:30:00-08:00'
+    const marker = { timestamp: Date.parse(startedAt), revision: 'a1b2c3d', started_at: startedAt }
+
+    async function markLine(timezone, label) {
+      const ctrl = await mountChart(`
+        <div
+          data-controller="rails-pulse--chart"
+          data-rails-pulse--chart-type-value="line"
+          data-rails-pulse--chart-data-value="{}"
+          data-rails-pulse--chart-options-value="{}"
+          data-rails-pulse--chart-timezone-value="${timezone}"
+          data-rails-pulse--chart-timezone-label-value="${label}"
+        ></div>
+      `)
+      return ctrl._buildMarkLineConfig([ marker ])
+    }
+
+    it.each([
+      [ 'America/Los_Angeles', 'PST', '17:30', 'Dec 11, 17:30 (PST)' ],
+      [ 'Etc/UTC', 'UTC', '01:30', 'Dec 12, 01:30 (UTC)' ]
+    ])('labels and describes a deploy in %s', async (timezone, label, time, tooltip) => {
+      const config = await markLine(timezone, label)
+      const data = config.data[0]
+
+      expect(config.emphasis.label.formatter({ data })).toBe(`{time|${time}}\n{revision|a1b2c3d}`)
+      expect(config.tooltip.formatter({ data })).toContain(tooltip)
+    })
+  })
+
   describe('tooltip zone suffix', () => {
     // xAxis.axisLabel.formatter is the deterministic hourly/daily signal
     // isHourlyAxis() reads — it must be set the same way chart_helper.rb's
