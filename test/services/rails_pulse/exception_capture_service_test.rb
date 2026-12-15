@@ -117,6 +117,20 @@ module RailsPulse
       assert_nil occurrence.read_attribute_before_type_cast(:request_context)
     end
 
+    test "stores a filtered context on the occurrence" do
+      ExceptionCaptureService.capture(make_exception(RuntimeError, "with context"), context: { user_id: 7, password: "hunter2" })
+
+      occurrence = ExceptionOccurrence.order(:created_at).last
+
+      assert_equal({ "user_id" => 7, "password" => "[FILTERED]" }, occurrence.context)
+    end
+
+    test "stores no context when none is given" do
+      ExceptionCaptureService.capture(make_exception(RuntimeError, "no context"))
+
+      assert_nil ExceptionOccurrence.order(:created_at).last.read_attribute_before_type_cast(:context)
+    end
+
     test "cuts a request URL longer than its column to 255 characters" do
       exception = make_exception(RuntimeError, "oops")
       long_url = "/search?q=#{"a" * 290}"

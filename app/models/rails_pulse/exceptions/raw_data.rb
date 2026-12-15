@@ -41,6 +41,7 @@ module RailsPulse
           frequency_section,
           deploy_section,
           request_section,
+          context_section,
           params_section,
           backtrace_section,
           source_section
@@ -130,6 +131,14 @@ module RailsPulse
         end
 
         section("Request context", lines.join("\n")) if lines.any?
+      end
+
+      # Returned by config.exception_context; filtered at capture time.
+      def context_section
+        context = occurrence&.context
+        return if context.blank?
+
+        section("Context (filtered)", fenced(JSON.pretty_generate(context), "json"))
       end
 
       # Already run through ActiveSupport::ParameterFilter at capture time.

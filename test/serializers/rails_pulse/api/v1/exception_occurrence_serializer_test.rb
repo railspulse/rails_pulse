@@ -23,6 +23,7 @@ module RailsPulse
           assert_equal "turbo_frame", result[:request_kind]
           assert_equal "post_preview", result[:turbo_frame]
           assert_equal "https://example.com/posts?page=2", result[:referrer]
+          assert_equal({ "user_id" => 42, "account" => "acme" }, result[:context])
           assert_equal 2, result[:backtrace].size
           assert_equal "app/controllers/posts_controller.rb", result[:backtrace].first["file"]
         end
@@ -34,8 +35,9 @@ module RailsPulse
           assert_nil result[:request_url]
           assert_nil result[:referrer]
           assert_nil result[:request_kind]
+          assert_nil result[:context]
           assert_equal %i[id exception_class message occurred_at request_method request_url request_params
-                          request_kind turbo_frame referrer environment deploy_sha backtrace], result.keys
+                          request_kind turbo_frame referrer context environment deploy_sha backtrace], result.keys
         end
 
         # Free Text Tests
@@ -48,6 +50,7 @@ module RailsPulse
           assert_equal FreeText::MARKER, result[:request_url]
           assert_equal FreeText::MARKER, result[:request_params]
           assert_equal FreeText::MARKER, result[:referrer]
+          assert_equal FreeText::MARKER, result[:context]
           assert_equal "GET", result[:request_method]
           assert_equal "turbo_frame", result[:request_kind]
           assert_equal "app/controllers/posts_controller.rb", result[:backtrace].first["file"]

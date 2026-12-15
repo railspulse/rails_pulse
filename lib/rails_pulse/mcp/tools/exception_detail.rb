@@ -70,6 +70,7 @@ module RailsPulse
             request_kind: occurrence["request_kind"],
             turbo_frame: occurrence["turbo_frame"],
             referrer: occurrence["referrer"],
+            context: occurrence["context"],
             environment: occurrence["environment"],
             deploy_sha: occurrence["deploy_sha"],
             app_frames: frames.select { |f| app_frame?(f) },
