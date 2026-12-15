@@ -101,6 +101,15 @@ module RailsPulse
           params
         end
 
+        # The window with the bounds the API read beside the ones asked for:
+        # its figures come from summaries, which cover whole hours or days.
+        def measured_window(window, result)
+          read = result.dig("meta", "window")
+          return window unless read
+
+          window.merge(measured_since: read["since"], measured_until: read["until"])
+        end
+
         def resolve_start(period, since)
           return parse_time(since, "since") if since
 

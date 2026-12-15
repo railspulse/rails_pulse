@@ -148,7 +148,6 @@ module RailsPulse
 
         test "time range adds the window's distribution to query stats" do
           seed_operations
-          RailsPulse::Summary.delete_all
           hour = 2.hours.ago.beginning_of_hour
           RailsPulse::SummaryService.new("hour", hour).perform
           RailsPulse::SummaryService.new("hour", hour + 1.hour).perform
@@ -160,6 +159,54 @@ module RailsPulse
           assert_equal 2, orders["count"]
           assert_in_delta 150.0, orders["avg_ms"]
           assert_in_delta 200.0, orders["max_ms"]
+        end
+
+        # Detail capture stores few of a busy fast query's executions, so
+        # ranking by stored operations would put it below a rare slow one.
+        test "time range ranks and counts all traffic, not only stored operations" do
+          seed_operations
+          hour = summarize_folded(@users, [ 2.0 ] * 1000)
+          body = windowed(since: hour.iso8601)
+          users = body["data"].first
+
+          assert_equal @users.id, users["id"]
+          assert_equal 1001, users["stats"]["executions"]
+          assert_in_delta 2180.0, users["stats"]["total_duration_ms"]
+          assert_equal users["stats"]["executions"], users["stats"]["distribution"]["count"]
+          refute_includes body["meta"].keys, "sampled_detail"
+        end
+
+        test "time range answers for hours whose operations cleanup has deleted" do
+          seed_operations
+          hour = summarize_folded(@users, [ 2.0 ] * 10)
+          RailsPulse::Operation.delete_all
+          users = windowed(since: hour.iso8601)["data"].find { |q| q["id"] == @users.id }
+
+          assert_equal 11, users["stats"]["executions"]
+          assert_empty users["stats"]["source_locations"]
+          assert_nil users["stats"]["max_repetition_count"]
+        end
+
+        test "meta reports the widened window and what the call sites were read from" do
+          seed_operations
+          hour = summarize_folded(@users, [ 2.0 ])
+          meta = windowed(since: (hour + 20.minutes).iso8601)["meta"]
+
+          assert_equal hour.utc.iso8601, meta["window"]["since"]
+          assert_includes meta["source_locations_note"], "latest stored operations"
+        end
+
+        test "offset pages continue the ranking" do
+          seed_operations
+
+          assert_equal [ @users.id ], windowed(since: 1.day.ago.iso8601, limit: 1, offset: 1)["data"].map { |q| q["id"] }
+        end
+
+        test "a route filter says its counts cover stored detail only" do
+          seed_operations
+          body = with_configuration(store_full_details: :auto) { route_filtered(rails_pulse_requests(:users_request_1).route_id) }
+
+          assert body["meta"]["sampled_detail"]
         end
 
         # Summaries are kept per query, not per query and route.
@@ -371,6 +418,7 @@ module RailsPulse
           request = rails_pulse_requests(:users_request_1)
           now = Time.current
           RailsPulse::Operation.delete_all
+          RailsPulse::Summary.delete_all
 
           RailsPulse::Operation.insert_all!([
             op(request, @orders, 100.0, now - 2.hours, repetition_count: 5, codebase_location: "app/models/order.rb:12"),
@@ -378,6 +426,24 @@ module RailsPulse
             op(request, @users, 180.0, now - 3.hours, codebase_location: "app/models/user.rb:7"),
             op(request, @users, 999.0, now - 3.days)
           ])
+        end
+
+        # Executions detail capture folded, in the hour of @users' stored one,
+        # with every finished hour since summarized as SummaryJob would.
+        def summarize_folded(query, durations)
+          hour = 3.hours.ago.beginning_of_hour
+          RailsPulse::Rollup.create!(
+            rollupable: query, period_start: hour, writer_id: "host:1:folded", count: durations.size,
+            sum_duration: durations.sum, min_duration: durations.min, max_duration: durations.max,
+            histogram: RailsPulse::DurationHistogram.of(durations).dump
+          )
+          3.times { |i| RailsPulse::SummaryService.new("hour", hour + i.hours).perform }
+          hour
+        end
+
+        def windowed(**params)
+          get rails_pulse.api_v1_queries_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: params
+          JSON.parse(response.body)
         end
 
         def route_filtered(route)

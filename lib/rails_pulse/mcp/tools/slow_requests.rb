@@ -66,7 +66,7 @@ module RailsPulse
             end
 
             {
-              window: window,
+              window: measured_window(window, result),
               routes_with_traffic: routes_with_traffic,
               min_requests: min_requests,
               endpoints: endpoints,

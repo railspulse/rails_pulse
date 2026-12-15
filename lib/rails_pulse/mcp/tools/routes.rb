@@ -61,7 +61,7 @@ module RailsPulse
             routes = (result["data"] || []).map { |r| format_route(r) }
 
             {
-              window: window,
+              window: measured_window(window, result),
               sort: sort,
               total_routes: result.dig("meta", "total") || routes.size,
               routes: routes,
