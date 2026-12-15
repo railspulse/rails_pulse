@@ -16,9 +16,16 @@ module RailsPulse
     # not search ahead through the rest of the string.
     DOLLAR_QUOTE_OPENER = /\G\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/
 
+    # Keyword openers for the later passes, anchored at the scan position for
+    # the same reason.
+    IN_CLAUSE_OPENER = /\GIN\s*\(/i
+    VALUES_OPENER = /\GVALUES\s*\(/i
+    VALUES_ROW_PREFIX = /\G\s*,\s*\(/
+
     # String-literal prefixes: PostgreSQL escape strings (E'...'), bit,
     # hex and national strings (B'...', X'...', N'...'), upper or lower case.
     STRING_PREFIX_CHARS = "EeBbXxNn"
+    STRING_PREFIX_BYTES = STRING_PREFIX_CHARS.bytes.freeze
 
     # A double-quoted token kept as an identifier on PostgreSQL and SQLite:
     # a plain identifier or a dotted chain of them ("users.email").
@@ -92,81 +99,93 @@ module RailsPulse
     # and no regex runs across literal content, so a host's tight
     # Regexp.timeout cannot trip on a long literal (see issue #286).
     def replace_string_literals(query)
-      result = +""
+      encoding = query.encoding
+      bytes = query.b
+      result = String.new(encoding: Encoding::BINARY)
       i = 0
-      len = query.length
+      len = bytes.bytesize
 
       while i < len
-        char = query[i]
+        byte = bytes.getbyte(i)
 
-        case char
-        when "'"
-          close = find_closing_quote(query, i + 1, "'", backslash_escapes: @mysql)
+        case byte
+        when 39 # "'"
+          close = find_closing_quote(bytes, i + 1, 39, backslash_escapes: @mysql)
           if close
             result << "?"
             i = close + 1
           else
-            result << query[i..]
+            result << bytes.byteslice(i, len - i)
             break
           end
-        when '"'
-          close = find_closing_quote(query, i + 1, '"', backslash_escapes: @mysql)
+        when 34 # '"'
+          close = find_closing_quote(bytes, i + 1, 34, backslash_escapes: @mysql)
           if close
-            result << (keep_double_quoted?(query[(i + 1)...close]) ? query[i..close] : "?")
+            content = bytes.byteslice(i + 1, close - i - 1).force_encoding(encoding)
+            result << (keep_double_quoted?(content) ? bytes.byteslice(i, close - i + 1) : "?")
             i = close + 1
           else
-            result << query[i..]
+            result << bytes.byteslice(i, len - i)
             break
           end
-        when "`"
-          close = find_closing_quote(query, i + 1, "`")
+        when 96 # "`"
+          close = find_closing_quote(bytes, i + 1, 96)
           if close
-            result << query[i..close]
+            result << bytes.byteslice(i, close - i + 1)
             i = close + 1
           else
-            result << query[i..]
+            result << bytes.byteslice(i, len - i)
             break
           end
-        when "$"
-          if (m = DOLLAR_QUOTE_OPENER.match(query, i))
+        when 36 # "$"
+          if (m = DOLLAR_QUOTE_OPENER.match(bytes, i))
             delimiter = m[0]
-            close = query.index(delimiter, i + delimiter.length)
+            close = bytes.index(delimiter, i + delimiter.bytesize)
             if close
               result << "?"
-              i = close + delimiter.length
+              i = close + delimiter.bytesize
               next
             end
           end
-          result << char
+          result << byte
           i += 1
         else
-          if STRING_PREFIX_CHARS.include?(char) && query[i + 1] == "'" &&
-              (i == 0 || !query[i - 1].match?(/[A-Za-z0-9_$]/))
+          if STRING_PREFIX_BYTES.include?(byte) && bytes.getbyte(i + 1) == 39 &&
+              (i == 0 || !identifier_byte?(bytes.getbyte(i - 1)))
             # Only E'...' takes backslash escapes outside MySQL: N'C:\' is a
             # complete string on PostgreSQL and SQLite.
-            close = find_closing_quote(query, i + 2, "'", backslash_escapes: @mysql || char.casecmp?("e"))
+            close = find_closing_quote(bytes, i + 2, 39, backslash_escapes: @mysql || byte == 69 || byte == 101)
             if close
               result << "?"
               i = close + 1
               next
             end
-          elsif char.casecmp?("u") && query[i + 1] == "&" && query[i + 2] == "'" &&
-              (i == 0 || !query[i - 1].match?(/[A-Za-z0-9_$]/))
+          elsif (byte == 85 || byte == 117) && bytes.getbyte(i + 1) == 38 && bytes.getbyte(i + 2) == 39 &&
+              (i == 0 || !identifier_byte?(bytes.getbyte(i - 1)))
             # PostgreSQL Unicode escape string (U&'...'). Its backslash
             # introduces a code point, not a quote, so only '' escapes a quote.
-            close = find_closing_quote(query, i + 3, "'", backslash_escapes: @mysql)
+            close = find_closing_quote(bytes, i + 3, 39, backslash_escapes: @mysql)
             if close
               result << "?"
               i = close + 1
               next
             end
           end
-          result << char
+          result << byte
           i += 1
         end
       end
 
-      result
+      result.force_encoding(encoding)
+    end
+
+    # Bytes that can appear in an unquoted SQL identifier or bind marker;
+    # used to tell a string prefix (E'...') from the tail of a word (MENU'...').
+    def identifier_byte?(byte)
+      return false if byte.nil?
+
+      (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
+        (byte >= 97 && byte <= 122) || byte == 95 || byte == 36
     end
 
     # Swaps every quoted identifier for a placeholder so the value
@@ -209,22 +228,23 @@ module RailsPulse
       normalized.gsub(/\b(true|false)\b/i, "?")
     end
 
-    # Returns the index of the unescaped closing quote_char starting the
-    # search at `start`, treating a doubled quote_char (e.g. '') as an
-    # escaped literal quote rather than a terminator. With
-    # backslash_escapes, a backslash also escapes the character after it.
-    # Returns nil if the string is never closed.
-    def find_closing_quote(query, start, quote_char, backslash_escapes: false)
+    # Returns the byte index of the unescaped closing quote starting the
+    # search at `start`, treating a doubled quote (e.g. '') as an escaped
+    # literal quote rather than a terminator. With backslash_escapes, a
+    # backslash also escapes the byte after it. `query` is the binary byte
+    # copy, and quote_byte the ASCII byte of the closing quote. Returns nil
+    # if the string is never closed.
+    def find_closing_quote(query, start, quote_byte, backslash_escapes: false)
       j = start
-      len = query.length
+      len = query.bytesize
 
       while j < len
-        char = query[j]
+        byte = query.getbyte(j)
 
-        if backslash_escapes && char == "\\"
+        if backslash_escapes && byte == 92
           j += 2
-        elsif char == quote_char
-          return j unless query[j + 1] == quote_char
+        elsif byte == quote_byte
+          return j unless query.getbyte(j + 1) == quote_byte
           j += 2
         else
           j += 1
@@ -248,69 +268,86 @@ module RailsPulse
     # a subquery containing nested parens (HAVING (COUNT(*) > ?)) ends where
     # it should.
     def normalize_in_clauses(query)
-      result = +""
+      encoding = query.encoding
+      bytes = query.b
+      result = String.new(encoding: Encoding::BINARY)
       i = 0
-      while i < query.length
-        m = word_boundary?(query, i) && query[i..].match(/\AIN\s*\(/i)
+      len = bytes.bytesize
+      while i < len
+        m = word_boundary?(bytes, i) && IN_CLAUSE_OPENER.match(bytes, i)
 
         if m
-          open = i + m[0].length - 1
-          close = matching_paren(query, open)
-          content = query[(open + 1)...close]
-          result << (content.match?(/\bSELECT\b/i) ? "IN (#{normalize_in_clauses(content)})" : "IN (?)")
+          open = i + m[0].bytesize - 1
+          close = matching_paren(bytes, open)
+          content = bytes.byteslice(open + 1, close - open - 1).force_encoding(encoding)
+          if content.match?(/\bSELECT\b/i)
+            result << "IN ("
+            result << normalize_in_clauses(content).b
+            result << ")"
+          else
+            result << "IN (?)"
+          end
           i = close + 1
         else
-          result << query[i]
+          result << bytes.getbyte(i)
           i += 1
         end
       end
-      result
+      result.force_encoding(encoding)
     end
 
     # A multi-row insert (insert_all) lists one parenthesised group per row,
     # and the row count is likewise a property of one execution: only the
     # first row is kept, so VALUES (?, ?), (?, ?) becomes VALUES (?, ?).
     def normalize_values_rows(query)
-      result = +""
+      encoding = query.encoding
+      bytes = query.b
+      result = String.new(encoding: Encoding::BINARY)
       i = 0
-      while i < query.length
-        m = word_boundary?(query, i) && query[i..].match(/\AVALUES\s*\(/i)
+      len = bytes.bytesize
+      while i < len
+        m = word_boundary?(bytes, i) && VALUES_OPENER.match(bytes, i)
 
         if m
-          close = matching_paren(query, i + m[0].length - 1)
-          result << query[i..close]
+          close = matching_paren(bytes, i + m[0].bytesize - 1)
+          result << bytes.byteslice(i, close - i + 1)
           i = close + 1
 
-          while i < query.length && (row = query[i..].match(/\A\s*,\s*\(/))
-            i = matching_paren(query, i + row[0].length - 1) + 1
+          while i < len && (row = VALUES_ROW_PREFIX.match(bytes, i))
+            i = matching_paren(bytes, i + row[0].bytesize - 1) + 1
           end
         else
-          result << query[i]
+          result << bytes.getbyte(i)
           i += 1
         end
       end
-      result
+      result.force_encoding(encoding)
     end
 
     def word_boundary?(query, i)
-      i == 0 || !query[i - 1].match?(/[a-zA-Z_0-9]/)
+      return true if i == 0
+
+      byte = query.getbyte(i - 1)
+      !((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
+        (byte >= 97 && byte <= 122) || byte == 95)
     end
 
-    # Index of the ")" matching the "(" at `open`, or the query's length
-    # when it is never closed.
+    # Byte index of the ")" matching the "(" at `open`, or the query's byte
+    # length when it is never closed. `query` is a binary byte copy.
     def matching_paren(query, open)
       depth = 0
       j = open
-      while j < query.length
-        case query[j]
-        when "(" then depth += 1
-        when ")"
+      len = query.bytesize
+      while j < len
+        case query.getbyte(j)
+        when 40 then depth += 1
+        when 41
           depth -= 1
           return j if depth == 0
         end
         j += 1
       end
-      query.length
+      len
     end
 
     def restore_identifiers(query, identifier_mapping)

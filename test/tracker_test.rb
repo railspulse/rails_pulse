@@ -485,6 +485,32 @@ class RailsPulse::TrackerTest < ActiveSupport::TestCase
     assert_equal [ 3, 3, 3 ], request.operations.pluck(:repetition_count)
   end
 
+  test "track_request normalizes each distinct statement once" do
+    expect_one_normalization_each("SELECT * FROM users WHERE id = 1", "SELECT * FROM users WHERE id = 2")
+    ops = [ 1, 1, 2 ].map { |id| sql_operation("SELECT * FROM users WHERE id = #{id}") }
+
+    request = RailsPulse::Tracker.track_request(@tracking_data.merge(operations: ops))
+
+    assert_equal [ 3, 3, 3 ], request.operations.pluck(:repetition_count)
+    assert_equal [ "SELECT * FROM users WHERE id = ?" ], request.operations.map { |op| op.query.normalized_sql }.uniq
+  end
+
+  test "perform_tracking_batch normalizes a statement shared by several requests once" do
+    expect_one_normalization_each("SELECT * FROM users WHERE id = 1", "SELECT * FROM users WHERE id = 2")
+    batch = 2.times.map do
+      ops = [ 1, 2 ].map { |id| sql_operation("SELECT * FROM users WHERE id = #{id}") }
+      @tracking_data.merge(request_uuid: SecureRandom.uuid, operations: ops)
+    end
+
+    RailsPulse::Tracker.perform_tracking_batch(batch)
+
+    batch.each do |data|
+      request = RailsPulse::Request.find_by!(request_uuid: data[:request_uuid])
+
+      assert_equal [ 2, 2 ], request.operations.pluck(:repetition_count)
+    end
+  end
+
   # Aborted Transaction Recovery
 
   test "clears aborted postgresql transaction state before tracking" do
@@ -503,5 +529,17 @@ class RailsPulse::TrackerTest < ActiveSupport::TestCase
     assert_equal @tracking_data[:request_uuid], result.request_uuid
   ensure
     conn.unstub(:raw_connection)
+  end
+
+  private
+
+  def sql_operation(sql)
+    { operation_type: "sql", duration: 1.0, label: sql, actual_sql: sql, occurred_at: Time.current }
+  end
+
+  def expect_one_normalization_each(*statements)
+    statements.each do |sql|
+      RailsPulse::SqlQueryNormalizer.expects(:normalize).with(sql).once.returns("SELECT * FROM users WHERE id = ?")
+    end
   end
 end

@@ -553,6 +553,209 @@ module RailsPulse
       }, "mysql2")
     end
 
+    # Multibyte Input
+
+    test "normalize gives multibyte literals the same output and encoding as ASCII ones" do
+      pairs = [
+        [ "SELECT * FROM t WHERE name = 'Müller' AND id IN (1, 2, 3)",
+          "SELECT * FROM t WHERE name = 'Muller' AND id IN (1, 2, 3)" ],
+        [ "SELECT * FROM t WHERE name = '日本語' AND status = '公開'",
+          "SELECT * FROM t WHERE name = 'japanese' AND status = 'public'" ],
+        [ "SELECT * FROM t WHERE body = $$Müller$$ AND other = E'caf\\u00e9'",
+          "SELECT * FROM t WHERE body = $$Muller$$ AND other = E'cafe'" ]
+      ]
+
+      pairs.each do |multibyte, ascii|
+        multibyte_result = RailsPulse::SqlQueryNormalizer.normalize(multibyte, adapter: "postgresql")
+        ascii_result = RailsPulse::SqlQueryNormalizer.normalize(ascii, adapter: "postgresql")
+
+        assert_equal ascii_result, multibyte_result
+        assert_equal multibyte.encoding, multibyte_result.encoding
+        assert_predicate multibyte_result, :valid_encoding?
+      end
+    end
+
+    test "normalize preserves multibyte text outside literals" do
+      result = RailsPulse::SqlQueryNormalizer.normalize(
+        "SELECT /* 日本語のコメント */ café FROM `café` WHERE `naïve` = 'ü' AND id = 1",
+        adapter: "postgresql"
+      )
+
+      assert_equal "SELECT /* 日本語のコメント */ café FROM `café` WHERE `naïve` = ? AND id = ?", result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :valid_encoding?
+
+      # Double-quoted identifiers are matched by an ASCII-only pattern, so a
+      # multibyte double-quoted span is redacted as a value on PostgreSQL.
+      result = RailsPulse::SqlQueryNormalizer.normalize(%(SELECT * FROM t WHERE a = "Müller" AND b = 'plain'), adapter: "postgresql")
+
+      assert_equal "SELECT * FROM t WHERE a = ? AND b = ?", result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :valid_encoding?
+    end
+
+    test "normalize handles multibyte text in escaped and unterminated strings" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE name = 'O''Brien Müller' AND x = 'ok'" =>
+          "SELECT * FROM t WHERE name = ? AND x = ?",
+        "SELECT * FROM t WHERE name = E'caf\\u00e9\\'s' AND x = 'ok'" =>
+          "SELECT * FROM t WHERE name = ? AND x = ?",
+        "SELECT * FROM t WHERE body = $tag$日本語 it's$tag$ AND id = 1" =>
+          "SELECT * FROM t WHERE body = ? AND id = ?"
+      }, "postgresql")
+
+      assert_normalizes({
+        "SELECT * FROM t WHERE name = 'O\\'Brien Müller' AND x = 'ok'" =>
+          "SELECT * FROM t WHERE name = ? AND x = ?"
+      }, "mysql2")
+
+      unterminated = "SELECT * FROM t WHERE name = 'Müller"
+      result = RailsPulse::SqlQueryNormalizer.normalize(unterminated, adapter: "postgresql")
+
+      assert_equal unterminated, result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :valid_encoding?
+
+      unterminated_identifier = %(SELECT "Müller FROM t)
+      result = RailsPulse::SqlQueryNormalizer.normalize(unterminated_identifier, adapter: "postgresql")
+
+      assert_equal unterminated_identifier, result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :valid_encoding?
+    end
+
+    test "normalize does not mutate a frozen multibyte query and keeps its encoding" do
+      query = "SELECT * FROM t WHERE name = 'Müller' AND id = 1".freeze
+      result = RailsPulse::SqlQueryNormalizer.normalize(query, adapter: "postgresql")
+
+      assert_equal "SELECT * FROM t WHERE name = ? AND id = ?", result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :valid_encoding?
+    end
+
+    # Scanner Boundaries
+
+    # The characters at each end of the identifier ranges, then the ones just
+    # outside them. A backtick also borders a-z but opens a quoted identifier.
+    WORD_EDGES = %w[0 9 A Z a z _].freeze
+    NON_WORD_EDGES = [ "/", ":", "@", "[", "{" ].freeze
+
+    test "normalize reads a letter before a quote as a string prefix only when it starts a word" do
+      (WORD_EDGES + [ "$" ]).each do |char|
+        assert_normalizes({ "SELECT #{char}E'x'" => "SELECT #{char}E?", "SELECT #{char}U&'x'" => "SELECT #{char}U&?" }, "postgresql")
+      end
+      NON_WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}E'x'" => "SELECT #{char}?", "SELECT #{char}U&'x'" => "SELECT #{char}?" }, "postgresql")
+      end
+    end
+
+    test "normalize collapses an IN list only when IN starts a word" do
+      WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}in(1, 2)" => "SELECT #{char}in(?, ?)" }, "postgresql")
+      end
+      NON_WORD_EDGES.each do |char|
+        assert_normalizes({ "SELECT #{char}in(1, 2)" => "SELECT #{char}IN (?)" }, "postgresql")
+      end
+    end
+
+    test "normalize handles prefixes and keywords at the very start of the statement" do
+      assert_normalizes({
+        "N'a' = name" => "? = name",
+        "U&'a' = name" => "? = name",
+        "in (1, 2)" => "IN (?)",
+        "values (1), (2) returning id" => "values (?) returning id"
+      }, "postgresql")
+    end
+
+    test "normalize does not mistake a column named u for a Unicode string prefix" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE u='x' AND id = 1" => "SELECT * FROM t WHERE u=? AND id = ?",
+        "SELECT u&15 FROM t WHERE name = 'x'" => "SELECT u&? FROM t WHERE name = ?",
+        "SELECT a&'x'" => "SELECT a&?",
+        "SELECT U&'unterminated" => "SELECT U&'unterminated",
+        "SELECT E'unterminated" => "SELECT E'unterminated"
+      }, "postgresql")
+    end
+
+    test "normalize honours backslash escapes in a lowercase e-string" do
+      assert_normalizes({ "SELECT e'it\\'s' AND id = 1" => "SELECT ? AND id = ?" }, "postgresql")
+    end
+
+    test "normalize replaces empty and quote-only literals" do
+      assert_normalizes({
+        "SELECT '', E'', U&''" => "SELECT ?, ?, ?",
+        "SELECT ''''" => "SELECT ?"
+      }, "postgresql")
+    end
+
+    test "normalize does not pair a bind marker with a later dollar quote" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE id = $1 AND body = $$x$$" => "SELECT * FROM t WHERE id = $? AND body = ?"
+      }, "postgresql")
+    end
+
+    test "normalize keeps a double-quoted identifier up to the length cap" do
+      longest = "a" * 256
+
+      assert_normalizes({
+        %(SELECT "#{longest}") => %(SELECT "#{longest}"),
+        %(SELECT "#{longest}a") => "SELECT ?",
+        %(SELECT "t.a") => %(SELECT "t.a"),
+        %(SELECT "") => "SELECT ?"
+      }, "postgresql")
+    end
+
+    test "normalize redacts a double-quoted value that follows an unterminated backtick" do
+      assert_normalizes({ %(SELECT `x "secret value") => "SELECT `x ?" }, "postgresql")
+    end
+
+    test "normalize collapses multi-row VALUES without a space or in lower case" do
+      assert_normalizes({
+        "INSERT INTO t (a) VALUES(1),(2) RETURNING id" => "INSERT INTO t (a) VALUES(?) RETURNING id",
+        "INSERT INTO t (a) values (1), (2)" => "INSERT INTO t (a) values (?)",
+        "INSERT INTO t (a) VALUES (1)ON CONFLICT DO NOTHING" => "INSERT INTO t (a) VALUES (?)ON CONFLICT DO NOTHING",
+        "INSERT INTO t (a) VALUES (1), (2)ON CONFLICT DO NOTHING" => "INSERT INTO t (a) VALUES (?)ON CONFLICT DO NOTHING",
+        "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = COALESCE(t.b, (SELECT 2))" =>
+          "INSERT INTO t (a) VALUES (?) ON CONFLICT (a) DO UPDATE SET b = COALESCE(t.b, (SELECT ?))"
+      }, "postgresql")
+    end
+
+    test "normalize keeps a digit that ends a multibyte identifier" do
+      assert_normalizes({ "SELECT café2 FROM t WHERE id = 2" => "SELECT café2 FROM t WHERE id = ?" }, "postgresql")
+    end
+
+    test "normalize replaces booleans in any case but not a quoted column of that name" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE a = TRUE AND b = false" => "SELECT * FROM t WHERE a = ? AND b = ?",
+        "SELECT * FROM t WHERE `true` = 1" => "SELECT * FROM t WHERE `true` = ?"
+      }, "mysql2")
+    end
+
+    test "normalize tells an IN subquery from a list by the whole word select" do
+      assert_normalizes({
+        "SELECT * FROM t WHERE id in (select id from u where x in (1, 2))" =>
+          "SELECT * FROM t WHERE id IN (select id from u where x IN (?))",
+        "SELECT * FROM t WHERE id IN (preselect, 2)" => "SELECT * FROM t WHERE id IN (?)",
+        "SELECT * FROM t WHERE id IN (selected, 2)" => "SELECT * FROM t WHERE id IN (?)"
+      }, "postgresql")
+    end
+
+    test "normalize keeps multibyte text around IN subqueries and VALUES rows" do
+      assert_normalizes({
+        "INSERT INTO café (naïve) VALUES (1), (2)" => "INSERT INTO café (naïve) VALUES (?)",
+        "SELECT café FROM t WHERE id IN (SELECT id FROM naïve WHERE x IN (1, 2))" =>
+          "SELECT café FROM t WHERE id IN (SELECT id FROM naïve WHERE x IN (?))"
+      }, "postgresql")
+    end
+
+    test "normalize collapses irregular whitespace and multi-digit exponents" do
+      assert_normalizes({
+        "  SELECT 1\n" => "SELECT ?",
+        "SELECT * FROM t WHERE a between  1  and  2" => "SELECT * FROM t WHERE a BETWEEN ? AND ?",
+        "SELECT 15e10, 1.55e10" => "SELECT ?, ?"
+      }, "postgresql")
+    end
+
     # Edge Cases
 
     test "normalize handles edge cases gracefully" do
@@ -646,6 +849,35 @@ module RailsPulse
 
       assert_operator elapsed, :<, 2, "normalize took too long (#{elapsed}s) on a large IN list"
       assert_equal 'SELECT "users".* FROM "users" WHERE "users"."id" IN (?)', result
+    end
+
+    test "normalize scales nearly linearly on long multibyte statements" do
+      filler = "u" * 100_000
+
+      literal_ascii = "SELECT * FROM t WHERE name = '#{filler}' AND id IN (1, 2, 3)"
+      literal_multibyte = "SELECT * FROM t WHERE name = 'ü#{filler}' AND id IN (1, 2, 3)"
+
+      assert_equal "SELECT * FROM t WHERE name = ? AND id IN (?)",
+        RailsPulse::SqlQueryNormalizer.normalize(literal_multibyte, adapter: "postgresql")
+
+      comment_ascii = "SELECT * FROM t /* #{filler} */ WHERE id IN (1, 2, 3)"
+      comment_multibyte = "SELECT * FROM t /* ü#{filler} */ WHERE id IN (1, 2, 3)"
+      comment_result = RailsPulse::SqlQueryNormalizer.normalize(comment_multibyte, adapter: "postgresql")
+
+      assert_equal Encoding::UTF_8, comment_result.encoding
+      assert_predicate comment_result, :valid_encoding?
+      assert comment_result.start_with?("SELECT * FROM t /* ü")
+      assert comment_result.end_with?("WHERE id IN (?)")
+
+      [ [ literal_ascii, literal_multibyte ], [ comment_ascii, comment_multibyte ] ].each do |ascii, multibyte|
+        RailsPulse::SqlQueryNormalizer.normalize(ascii, adapter: "postgresql")
+        RailsPulse::SqlQueryNormalizer.normalize(multibyte, adapter: "postgresql")
+        ascii_time = Array.new(3) { Benchmark.realtime { RailsPulse::SqlQueryNormalizer.normalize(ascii, adapter: "postgresql") } }.min
+        multibyte_time = Array.new(3) { Benchmark.realtime { RailsPulse::SqlQueryNormalizer.normalize(multibyte, adapter: "postgresql") } }.min
+
+        assert_operator multibyte_time, :<, ascii_time * 10,
+          "multibyte normalization (#{multibyte_time}s) was more than 10x slower than ASCII (#{ascii_time}s)"
+      end
     end
 
     private

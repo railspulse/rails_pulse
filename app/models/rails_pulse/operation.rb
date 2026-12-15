@@ -53,10 +53,14 @@ module RailsPulse
     # The label column is NOT NULL and one failing row fails the whole
     # statement, so a row that still has no label after normalisation is
     # dropped and reported in a single log line; the rest of the batch is kept.
-    def self.persist_bulk(ops, context)
+    #
+    # `normalized` maps SQL the caller has already normalised to the result.
+    # It is positional because callers pass `context` as a braceless hash,
+    # which a keyword parameter would capture.
+    def self.persist_bulk(ops, context, normalized = {})
       return if ops.empty?
 
-      norm_cache, query_id_map = normalize_and_resolve(ops)
+      norm_cache, query_id_map = normalize_and_resolve(ops, normalized)
 
       now = Time.current
       unlabeled = []
@@ -131,12 +135,13 @@ module RailsPulse
       end
     end
 
-    # Phase 1: normalise each unique SQL source once.
+    # Phase 1: normalise each unique SQL source once, unless the caller's
+    # `known` hash (sql_source => normalized) already has it.
     # norm_cache avoids re-normalising repeated SQL (e.g. N+1 queries) and maps
     # sql_source => [hashed, normalized]; norm_map feeds the bulk Query
     # resolver with { hashed_sql => normalized_sql }.
     # Phase 2: resolve Query IDs in bulk (1 SELECT in steady state).
-    def self.normalize_and_resolve(ops)
+    def self.normalize_and_resolve(ops, known = {})
       norm_cache = {}
       norm_map = {}
       ops.each do |op|
@@ -144,7 +149,7 @@ module RailsPulse
         sql_source = op[:actual_sql].presence || op[:label].presence
         next unless sql_source
         unless norm_cache.key?(sql_source)
-          normalized = RailsPulse::SqlQueryNormalizer.normalize(sql_source)
+          normalized = known[sql_source] || RailsPulse::SqlQueryNormalizer.normalize(sql_source)
           hashed = Digest::MD5.hexdigest(normalized)
           norm_cache[sql_source] = [ hashed, normalized ]
           norm_map[hashed] ||= normalized

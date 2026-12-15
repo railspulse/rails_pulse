@@ -295,11 +295,16 @@ module RailsPulse
       # Marks SQL operations that repeat within one request with the
       # normalized statement they share and how many times it ran. Runs on the
       # writer so the normalisation cost stays off the request thread.
-      def detect_n_plus_one(operations)
+      # `normalized` maps SQL to its normalized form; statements missing from
+      # it are added, so a caller can hand the same hash to persist_bulk.
+      def detect_n_plus_one(operations, normalized = {})
         sql_ops = operations.select { |op| op[:operation_type] == "sql" }
         return if sql_ops.size < 2
 
-        groups = sql_ops.group_by { |op| RailsPulse::SqlQueryNormalizer.normalize(op[:actual_sql].to_s) }
+        groups = sql_ops.group_by do |op|
+          sql = op[:actual_sql].to_s
+          normalized[sql] ||= RailsPulse::SqlQueryNormalizer.normalize(sql)
+        end
         groups.each do |normalized_sql, ops|
           next if ops.size < 2
           ops.each do |op|
@@ -327,8 +332,9 @@ module RailsPulse
             nil
           end
 
-          rows = persisted.flat_map { |request, operations| operation_rows(request, operations) }
-          RailsPulse::Operation.persist_bulk(rows, {}) unless rows.empty?
+          normalized = {}
+          rows = persisted.flat_map { |request, operations| operation_rows(request, operations, normalized) }
+          RailsPulse::Operation.persist_bulk(rows, {}, normalized) unless rows.empty?
         end
       rescue => e
         log_error(e)
@@ -454,8 +460,9 @@ module RailsPulse
           end
 
           request = persist_request(data)
-          rows = operation_rows(request, data[:operations])
-          RailsPulse::Operation.persist_bulk(rows, {}) unless rows.empty?
+          normalized = {}
+          rows = operation_rows(request, data[:operations], normalized)
+          RailsPulse::Operation.persist_bulk(rows, {}, normalized) unless rows.empty?
           request
         end
         flush_rollups_if_due if folded
@@ -504,11 +511,11 @@ module RailsPulse
         )
       end
 
-      def operation_rows(request, operations)
+      def operation_rows(request, operations, normalized)
         operations = Array(operations)
         return [] if operations.empty?
 
-        detect_n_plus_one(operations)
+        detect_n_plus_one(operations, normalized)
         operations.map { |op| op.merge(request_id: request.id, job_run_id: nil) }
       end
 
