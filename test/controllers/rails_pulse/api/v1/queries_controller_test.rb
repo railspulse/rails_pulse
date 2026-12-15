@@ -49,6 +49,35 @@ module RailsPulse
           %w[id normalized_sql hashed_sql analyzed_at issues suggestions].each { |k| assert_includes query.keys, k }
         end
 
+        test "queries carry their usual P95 and the lines it gives" do
+          record = rails_pulse_queries(:simple_query)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 5, baseline_sample_count: 500)
+
+          body = with_configuration(query_thresholds: :auto) do
+            get rails_pulse.api_v1_queries_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_in_delta 620.0, row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 620.0, "very_slow_ms" => 1240.0, "critical_ms" => 2480.0, "source" => "baseline" }, row["thresholds"])
+        end
+
+        test "queries without enough history have a null usual P95 and the default lines" do
+          record = rails_pulse_queries(:simple_query)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 2, baseline_sample_count: 500)
+
+          body = with_configuration(query_thresholds: :auto) do
+            get rails_pulse.api_v1_queries_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_includes row.keys, "usual_p95_ms"
+          assert_nil row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 100.0, "very_slow_ms" => 500.0, "critical_ms" => 1000.0, "source" => "defaults" }, row["thresholds"])
+        end
+
         test "meta total reflects all query records" do
           get rails_pulse.api_v1_queries_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
           body = JSON.parse(response.body)

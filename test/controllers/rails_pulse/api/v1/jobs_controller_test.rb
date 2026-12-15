@@ -325,6 +325,35 @@ module RailsPulse
           assert_equal 1, body["meta"]["total"]
         end
 
+        test "jobs carry their usual P95 and the lines it gives" do
+          record = rails_pulse_jobs(:report_job)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 5, baseline_sample_count: 500)
+
+          body = with_configuration(job_thresholds: :auto) do
+            get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_in_delta 620.0, row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 620.0, "very_slow_ms" => 1240.0, "critical_ms" => 2480.0, "source" => "baseline" }, row["thresholds"])
+        end
+
+        test "jobs without enough history have a null usual P95 and the default lines" do
+          record = rails_pulse_jobs(:report_job)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 2, baseline_sample_count: 500)
+
+          body = with_configuration(job_thresholds: :auto) do
+            get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_includes row.keys, "usual_p95_ms"
+          assert_nil row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 5000.0, "very_slow_ms" => 30000.0, "critical_ms" => 60000.0, "source" => "defaults" }, row["thresholds"])
+        end
+
         test "without a window the counters stay lifetime totals and stats is absent" do
           get rails_pulse.api_v1_jobs_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
           body = JSON.parse(response.body)

@@ -38,6 +38,47 @@ class RailsPulse::ThresholdsHelperTest < ActionView::TestCase
     end
   end
 
+  # times_usual_tag Tests
+
+  test "a duration is compared with its route's usual P95 and coloured by the line it reached" do
+    @route.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(route_thresholds: :auto) do
+      tag = times_usual_tag(:route, 900, @route)
+
+      assert_includes tag, ">4.5× its usual P95<"
+      assert_includes tag, "text-negative"
+      assert_includes tag, "usual P95 is 200ms. Slow ≥ 200ms · very slow ≥ 400ms · critical ≥ 800ms"
+      assert_includes times_usual_tag(:route, 100, @route), 'data-times-usual="normal"'
+    end
+  end
+
+  test "under fixed thresholds the colour follows them and the ratio is still shown" do
+    @route.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(route_thresholds: { slow: 1000, very_slow: 2000, critical: 4000 }) do
+      tag = times_usual_tag(:route, 900, @route)
+
+      assert_includes tag, "4.5× its usual P95"
+      assert_includes tag, 'data-times-usual="normal"'
+    end
+  end
+
+  test "there is no comparison without enough history or without a duration" do
+    assert_nil times_usual_tag(:route, 900, @route)
+
+    @route.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    assert_nil times_usual_tag(:route, nil, @route)
+  end
+
+  test "a tiny ratio does not read as zero and a huge one has delimiters" do
+    @route.update_columns(baseline_p95_duration: 9_000.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    assert_equal "under 0.1× its usual P95", times_usual_text(:route, 60, @route)
+    assert_equal "1,500.0× its usual P95", times_usual_text(:route, 13_500_000, @route)
+  end
+
   # attention_threshold_explanation Tests
 
   test "under auto Needs Attention explains the two lines and points at Total time" do

@@ -20,7 +20,7 @@ module RailsPulse
         test "returns a hash with exactly the expected keys" do
           result = RouteSerializer.serialize(rails_pulse_routes(:api_users))
 
-          assert_equal %i[id http_methods path controller_action tags created_at stats], result.keys
+          assert_equal %i[id http_methods path controller_action tags created_at usual_p95_ms thresholds stats], result.keys
         end
 
         test "passes stats through when given" do

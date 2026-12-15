@@ -33,12 +33,52 @@ class RailsPulse::StatusHelperTest < ActionView::TestCase
   # operation_status_indicator Tests - Threshold Variations
   # ============================================================================
 
-  test "operation_status_indicator uses sql thresholds" do
-    operation = create_test_operation("sql", 75) # Above sql slow threshold
-    result = operation_status_indicator(operation)
+  test "operation_status_indicator judges sql against its own query's lines" do
+    operation = create_test_operation("sql", 90)
+    operation.query.update_columns(baseline_p95_duration: 20.0, baseline_periods: 5, baseline_sample_count: 500)
 
-    assert_includes result, "alert-triangle"
-    assert_includes result, "text-yellow-600"
+    with_configuration(query_thresholds: :auto) do
+      result = operation_status_indicator(operation)
+
+      assert_includes result, "x-circle"
+      assert_includes result, "text-red-600"
+      assert_includes result, 'title="Critical - 90.0 ms, 4.5× its usual P95"'
+    end
+  end
+
+  test "operation_status_indicator shows nothing for sql within its query's usual" do
+    operation = create_test_operation("sql", 600)
+    operation.query.update_columns(baseline_p95_duration: 800.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(query_thresholds: :auto) do
+      assert_equal "", operation_status_indicator(operation)
+    end
+  end
+
+  test "operation_status_indicator flags sql exactly at its slow line" do
+    operation = create_test_operation("sql", 20)
+    operation.query.update_columns(baseline_p95_duration: 20.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(query_thresholds: :auto) do
+      assert_includes operation_status_indicator(operation), 'title="Slow - 20.0 ms, 1.0× its usual P95"'
+    end
+  end
+
+  test "operation_status_indicator names the line for sql without enough history" do
+    operation = create_test_operation("sql", 600)
+
+    with_configuration(query_thresholds: :auto) do
+      assert_includes operation_status_indicator(operation), 'title="Very slow - 600.0 ms, very slow ≥ 500ms"'
+    end
+  end
+
+  test "operation_status_indicator uses the default lines for sql with no query" do
+    operation = create_test_operation("sql", 120)
+    operation.query = nil
+
+    with_configuration(query_thresholds: :auto) do
+      assert_includes operation_status_indicator(operation), 'title="Slow - 120.0 ms, slow ≥ 100ms"'
+    end
   end
 
   test "operation_status_indicator uses template thresholds" do

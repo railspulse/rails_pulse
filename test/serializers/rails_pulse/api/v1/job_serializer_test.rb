@@ -22,7 +22,7 @@ module RailsPulse
         test "returns a hash with exactly the expected keys" do
           result = JobSerializer.serialize(rails_pulse_jobs(:mailer_job))
 
-          assert_equal %i[id name queue_name runs_count failures_count avg_duration p95_duration p99_duration failure_rate stats], result.keys
+          assert_equal %i[id name queue_name runs_count failures_count avg_duration p95_duration p99_duration failure_rate usual_p95_ms thresholds stats], result.keys
         end
 
         test "stats is nil unless a window was requested" do

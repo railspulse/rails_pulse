@@ -17,6 +17,7 @@ module RailsPulse
             p95_duration:   job.p95_duration,
             p99_duration:   job.p99_duration,
             failure_rate:   job.failure_rate,
+            **ThresholdFields.for(:job, job),
             stats:          stats
           }
         end

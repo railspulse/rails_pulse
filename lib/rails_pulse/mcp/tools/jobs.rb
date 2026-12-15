@@ -12,7 +12,8 @@ module RailsPulse
 
         tool_name "rails_pulse_jobs"
         description "Background job health: failure rates, slow jobs, and recent failures with error classes. " \
-                    "Use this to find failing or slow background jobs."
+                    "Use this to find failing or slow background jobs. usual_p95_ms is each job's own normal P95 " \
+                    "(null without enough history) and thresholds its slow, very slow and critical lines."
 
         annotations(
           read_only_hint: true,
@@ -89,7 +90,9 @@ module RailsPulse
             max_ms: stats["max_duration"]&.to_f&.round(1),
             p50_ms: stats.dig("distribution", "p50_ms")&.to_f&.round(1),
             p95_ms: stats["p95_duration"]&.to_f&.round(1),
-            p99_ms: stats["p99_duration"]&.to_f&.round(1)
+            p99_ms: stats["p99_duration"]&.to_f&.round(1),
+            usual_p95_ms: job["usual_p95_ms"],
+            thresholds: job["thresholds"]
           }
           formatted[:percentiles_note] = stats["percentiles_note"] if stats["percentiles_note"]
           formatted

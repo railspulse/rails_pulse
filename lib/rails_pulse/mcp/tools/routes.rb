@@ -6,7 +6,9 @@ module RailsPulse
 
         tool_name "rails_pulse_routes"
         description "List the application's tracked routes/endpoints with request volume, average latency, and error " \
-                    "counts for a period. Use this to discover endpoint names before calling rails_pulse_endpoint."
+                    "counts for a period. Use this to discover endpoint names before calling rails_pulse_endpoint. " \
+                    "usual_p95_ms is each route's own normal P95 (null without enough history) and thresholds its " \
+                    "slow, very slow and critical lines."
 
         annotations(
           read_only_hint: true,
@@ -82,6 +84,8 @@ module RailsPulse
             request_count: stats["request_count"],
             avg_duration_ms: stats["avg_duration_ms"],
             p95_duration_ms: stats.dig("distribution", "p95_ms"),
+            usual_p95_ms: route["usual_p95_ms"],
+            thresholds: route["thresholds"],
             error_count: stats["error_count"],
             tags: route["tags"]
           }

@@ -16,6 +16,7 @@ module RailsPulse
               likely:     analysis["is_likely_n_plus_one"] == true,
               confidence: analysis["confidence_score"]
             },
+            **ThresholdFields.for(:query, query),
             stats:          stats
           }
         end

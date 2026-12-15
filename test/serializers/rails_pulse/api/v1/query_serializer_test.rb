@@ -19,7 +19,7 @@ module RailsPulse
         test "returns a hash with exactly the expected keys" do
           result = QuerySerializer.serialize(rails_pulse_queries(:simple_query))
 
-          assert_equal %i[id normalized_sql hashed_sql analyzed_at issues suggestions n_plus_one stats], result.keys
+          assert_equal %i[id normalized_sql hashed_sql analyzed_at issues suggestions n_plus_one usual_p95_ms thresholds stats], result.keys
         end
 
         test "handles nil analyzed_at for unanalyzed queries" do
