@@ -106,6 +106,43 @@ class RailsPulse::JobRunsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @run, assigns(:run)
   end
 
+  test "show compares the duration with the job's usual P95" do
+    @job.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(job_thresholds: :auto) { get rails_pulse.job_run_path(@job, @run) }
+
+    assert_select "dd span[data-times-usual=very_slow]", text: "3.3× its usual P95"
+  end
+
+  test "show gives the plain duration when the job has too little history" do
+    with_configuration(job_thresholds: :auto) { get rails_pulse.job_run_path(@job, @run) }
+
+    assert_response :success
+    assert_select "[data-times-usual]", count: 0
+  end
+
+  test "show renders a run that has no duration yet" do
+    @job.update_columns(baseline_p95_duration: 200.0, baseline_periods: 5, baseline_sample_count: 500)
+    @run.update_columns(duration: nil)
+
+    get rails_pulse.job_run_path(@job, @run)
+
+    assert_response :success
+    assert_select "[data-times-usual]", count: 0
+  end
+
+  test "show flags a sql row against its own query" do
+    operation = RailsPulse::Operation.create!(
+      job_run: @run, operation_type: "sql", label: "SELECT * FROM invoices WHERE id = ?",
+      duration: 90.0, start_time: 1.0, occurred_at: @run.occurred_at
+    )
+    operation.query.update_columns(baseline_p95_duration: 20.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(query_thresholds: :auto) { get rails_pulse.job_run_path(@job, @run) }
+
+    assert_select ".operations-table span[title=?]", "Critical - 90.0 ms, 4.5× its usual P95"
+  end
+
   test "show action orders operations by start_time" do
     get rails_pulse.job_run_path(@job, @run)
 

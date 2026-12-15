@@ -161,6 +161,30 @@ class RailsPulse::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @request_record, assigns(:request)
   end
 
+  test "show compares the duration with the route's usual P95" do
+    @request_record.route.update_columns(baseline_p95_duration: 50.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(route_thresholds: :auto) { get rails_pulse.request_path(@request_record) }
+
+    assert_select "dd span[data-times-usual=very_slow]", text: "3.0× its usual P95"
+  end
+
+  test "show gives the plain duration when the route has too little history" do
+    with_configuration(route_thresholds: :auto) { get rails_pulse.request_path(@request_record) }
+
+    assert_select "dd", text: "150.5 ms"
+    assert_select "[data-times-usual]", count: 0
+  end
+
+  test "show flags a sql row against its own query" do
+    query = rails_pulse_queries(:simple_query)
+    query.update_columns(baseline_p95_duration: 30.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    with_configuration(query_thresholds: :auto) { get rails_pulse.request_path(@request_record) }
+
+    assert_select ".operations-table span[title=?]", "Critical - 120.0 ms, 4.0× its usual P95"
+  end
+
   test "show action creates operation timeline chart" do
     get rails_pulse.request_path(@request_record)
 

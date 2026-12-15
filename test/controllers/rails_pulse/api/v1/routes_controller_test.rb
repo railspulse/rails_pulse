@@ -100,6 +100,48 @@ module RailsPulse
           assert_nil route["stats"]
         end
 
+        test "routes carry their usual P95 and the lines it gives" do
+          record = rails_pulse_routes(:api_users)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 5, baseline_sample_count: 500)
+
+          body = with_configuration(route_thresholds: :auto) do
+            get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_in_delta 620.0, row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 620.0, "very_slow_ms" => 1240.0, "critical_ms" => 2480.0, "source" => "baseline" }, row["thresholds"])
+        end
+
+        test "routes without enough history have a null usual P95 and the default lines" do
+          record = rails_pulse_routes(:api_users)
+          record.update_columns(baseline_p95_duration: 620.0, baseline_periods: 2, baseline_sample_count: 500)
+
+          body = with_configuration(route_thresholds: :auto) do
+            get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }
+            JSON.parse(response.body)
+          end
+          row = body["data"].find { |r| r["id"] == record.id }
+
+          assert_includes row.keys, "usual_p95_ms"
+          assert_nil row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 500.0, "very_slow_ms" => 1500.0, "critical_ms" => 3000.0, "source" => "defaults" }, row["thresholds"])
+        end
+
+        test "a threshold hash is the source of every route's lines and leaves the usual P95" do
+          rails_pulse_routes(:api_users).update_columns(baseline_p95_duration: 620.0, baseline_periods: 5, baseline_sample_count: 500)
+
+          with_configuration(route_thresholds: { slow: 300, very_slow: 600, critical: 900 }) do
+            get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { path: "/api/users", since: 2.days.ago.iso8601 }
+          end
+          row = JSON.parse(response.body)["data"].first
+
+          assert_in_delta 620.0, row["usual_p95_ms"]
+          assert_equal({ "slow_ms" => 300.0, "very_slow_ms" => 600.0, "critical_ms" => 900.0, "source" => "config" }, row["thresholds"])
+          assert_not_nil row["stats"]
+        end
+
         test "search filters by path or controller action" do
           get rails_pulse.api_v1_routes_path, headers: { "X-Rails-Pulse-Token" => VALID_TOKEN }, params: { search: "USERS" }
           body = JSON.parse(response.body)

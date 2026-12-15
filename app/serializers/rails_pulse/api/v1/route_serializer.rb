@@ -10,6 +10,7 @@ module RailsPulse
             controller_action: route.controller_action,
             tags:              route.tag_list,
             created_at:        route.created_at,
+            **ThresholdFields.for(:route, route),
             stats:             stats
           }
         end

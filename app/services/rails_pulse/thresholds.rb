@@ -46,7 +46,7 @@ module RailsPulse
       def lines(kind, subject = nil)
         return fixed(kind) unless auto?(kind)
 
-        p95 = trusted_p95(subject)
+        p95 = usual_p95(subject)
         p95 ? from_p95(kind, p95) : DEFAULTS.fetch(kind).transform_values(&:to_f)
       end
 
@@ -97,7 +97,43 @@ module RailsPulse
 
       # Whether the subject has enough history for auto lines of its own.
       def trusted?(subject)
-        !trusted_p95(subject).nil?
+        !usual_p95(subject).nil?
+      end
+
+      # The subject's baseline P95 in milliseconds, whatever the
+      # configuration, or nil until it rests on enough history to trust.
+      def usual_p95(subject)
+        return unless subject.respond_to?(:baseline_p95_duration)
+        return if subject.baseline_p95_duration.nil?
+        return if subject.baseline_periods.to_i < MIN_BASELINE_PERIODS
+        return if subject.baseline_sample_count.to_i < MIN_BASELINE_SAMPLES
+
+        subject.baseline_p95_duration.to_f
+      end
+
+      # How many times its usual P95 one duration took, or nil when the
+      # subject has no trusted baseline. Also nil under the noise floor: 3ms
+      # against a usual 1ms is not slow, and "3×" would suggest it is.
+      def times_usual(kind, duration, subject)
+        p95 = usual_p95(subject)
+        return if duration.nil? || p95.nil? || p95.zero?
+        return if duration.to_f < FLOORS.fetch(kind)
+
+        duration.to_f / p95
+      end
+
+      # The worst line a duration has reached, :slow, :very_slow or
+      # :critical, or nil when it is under all of them.
+      def line_reached(duration, lines)
+        LINES.reverse.find { |name| duration.to_f >= lines.fetch(name) }
+      end
+
+      # Where a subject's lines come from: "config" for a threshold hash,
+      # "baseline" for its own usual P95, "defaults" until it has one.
+      def source(kind, subject)
+        return "config" unless auto?(kind)
+
+        trusted?(subject) ? "baseline" : "defaults"
       end
 
       # The performance status of `duration_sql` against the lines of the
@@ -139,15 +175,6 @@ module RailsPulse
 
       def fill(kind, hash)
         DEFAULTS.fetch(kind).merge(hash.symbolize_keys.slice(*LINES)).transform_values(&:to_f)
-      end
-
-      def trusted_p95(subject)
-        return unless subject.respond_to?(:baseline_p95_duration)
-        return if subject.baseline_p95_duration.nil?
-        return if subject.baseline_periods.to_i < MIN_BASELINE_PERIODS
-        return if subject.baseline_sample_count.to_i < MIN_BASELINE_SAMPLES
-
-        subject.baseline_p95_duration
       end
 
       def case_sql(duration_sql, lines)

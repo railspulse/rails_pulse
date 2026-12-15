@@ -18,6 +18,14 @@ class RequestsShowPageTest < ApplicationSystemTestCase
     assert_selector "table tbody tr", minimum: 1
   end
 
+  def test_request_duration_is_compared_with_the_routes_usual_p95
+    @users_request_1.route.update_columns(baseline_p95_duration: 50.0, baseline_periods: 5, baseline_sample_count: 500)
+
+    visit_rails_pulse_path "/requests/#{@users_request_1.id}"
+
+    assert_text "150.5 ms 3.0× its usual P95"
+  end
+
   def test_request_trace_panel_is_present
     visit_rails_pulse_path "/requests/#{@users_request_1.id}"
 

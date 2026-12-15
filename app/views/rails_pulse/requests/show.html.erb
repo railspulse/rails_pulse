@@ -9,7 +9,7 @@
         <dt>Timestamp</dt>
         <dd><%= human_readable_occurred_at(@request.occurred_at) %></dd>
         <dt>Duration</dt>
-        <dd><%= @request.duration.round(2) %> ms</dd>
+        <dd><%= @request.duration.round(2) %> ms <%= times_usual_tag(:route, @request.duration, @request.route) %></dd>
         <dt>Status</dt>
         <dd><%= @request.status %></dd>
         <dt>Response Size</dt>

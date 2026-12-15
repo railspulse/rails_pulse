@@ -49,6 +49,52 @@ class RailsPulse::ThresholdsTest < ActiveSupport::TestCase
     end
   end
 
+  test "times_usual divides by the usual P95 whatever the configuration" do
+    with_configuration(route_thresholds: { slow: 400 }) do
+      assert_in_delta 2.5, RailsPulse::Thresholds.times_usual(:route, 450, @route)
+    end
+  end
+
+  test "times_usual is nil under the noise floor and given at it" do
+    @route.update_columns(baseline_p95_duration: 10.0)
+
+    assert_nil RailsPulse::Thresholds.times_usual(:route, 49.9, @route)
+    assert_in_delta 5.0, RailsPulse::Thresholds.times_usual(:route, 50.0, @route)
+  end
+
+  test "times_usual is nil without a duration, a subject, enough history or a usual above zero" do
+    assert_nil RailsPulse::Thresholds.times_usual(:route, nil, @route)
+    assert_nil RailsPulse::Thresholds.times_usual(:route, 450, nil)
+
+    @route.update_columns(baseline_p95_duration: 0)
+
+    assert_nil RailsPulse::Thresholds.times_usual(:route, 450, @route)
+
+    @route.update_columns(baseline_p95_duration: 180.0, baseline_periods: 2)
+
+    assert_nil RailsPulse::Thresholds.times_usual(:route, 450, @route)
+  end
+
+  test "line_reached is the worst line at or under the duration" do
+    lines = { slow: 100.0, very_slow: 200.0, critical: 400.0 }
+
+    assert_nil RailsPulse::Thresholds.line_reached(99.9, lines)
+    assert_equal :slow, RailsPulse::Thresholds.line_reached(100, lines)
+    assert_equal :very_slow, RailsPulse::Thresholds.line_reached(399, lines)
+    assert_equal :critical, RailsPulse::Thresholds.line_reached(400, lines)
+  end
+
+  test "source says where the lines come from" do
+    with_configuration(route_thresholds: :auto) do
+      assert_equal "baseline", RailsPulse::Thresholds.source(:route, @route)
+      assert_equal "defaults", RailsPulse::Thresholds.source(:route, nil)
+    end
+
+    with_configuration(route_thresholds: { slow: 400 }) do
+      assert_equal "config", RailsPulse::Thresholds.source(:route, @route)
+    end
+  end
+
   test "request lines are the route's own under auto and request_thresholds otherwise" do
     with_configuration(route_thresholds: :auto) do
       assert_in_delta 180.0, RailsPulse::Thresholds.request_lines(@route)[:slow]

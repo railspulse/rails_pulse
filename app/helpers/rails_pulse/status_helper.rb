@@ -1,10 +1,10 @@
 module RailsPulse
   module StatusHelper
     def operation_status_indicator(operation)
+      return query_status_indicator(operation) if operation.operation_type == "sql"
+
       # Define operation-specific thresholds
       thresholds = case operation.operation_type
-      when "sql"
-        { slow: 50, very_slow: 100, critical: 500 }
       when "template", "partial", "layout", "collection"
         { slow: 50, very_slow: 150, critical: 300 }
       when "controller"
@@ -64,6 +64,29 @@ module RailsPulse
           title: "Unknown status"
         )
       end
+    end
+
+    QUERY_STATUS_ICONS = {
+      slow: [ "Slow", "alert-triangle", "text-yellow-600" ],
+      very_slow: [ "Very slow", "alert-circle", "text-orange-600" ],
+      critical: [ "Critical", "x-circle", "text-red-600" ]
+    }.freeze
+
+    # A SQL operation is judged against its own query's lines. The tooltip
+    # gives the operation's duration because the row of a repeated operation
+    # shows the combined one.
+    def query_status_indicator(operation)
+      lines = RailsPulse::Thresholds.lines(:query, operation.query)
+      reached = RailsPulse::Thresholds.line_reached(operation.duration, lines)
+      return "" if reached.nil?
+
+      label, icon, color = QUERY_STATUS_ICONS.fetch(reached)
+      comparison = times_usual_text(:query, operation.duration, operation.query) || "#{reached.to_s.humanize(capitalize: false)} ≥ #{lines[reached].round}ms"
+      content_tag(
+        :span,
+        lucide_icon(icon, width: "16", height: "16", class: color),
+        title: "#{label} - #{operation.duration.to_f.round(1)} ms, #{comparison}"
+      )
     end
 
     def operations_performance_breakdown(operations)

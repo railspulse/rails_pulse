@@ -123,6 +123,14 @@ header.
   `p95_duration` and `p99_duration` from it; where it is withheld, those are given only when one
   summarized period holds every run in the window, and `stats.percentiles_note` says why
   otherwise. The other `routes` and `queries` stats are still counted from raw rows.
+- `routes`, `queries` and `jobs` say what each record's durations are judged against, with or
+  without a window. `usual_p95_ms` is the record's own P95 over `config.baseline_window`, rebuilt
+  daily, and `null` until it has three days and 100 samples of history. `thresholds` holds its
+  `slow_ms`, `very_slow_ms` and `critical_ms` lines and their `source`: `baseline` (its usual
+  P95, raised to a noise floor, then twice and four times that), `defaults` (automatic
+  thresholds without enough history) or `config` (a hash in the initializer). The lines are
+  never `null`. The `rails_pulse_routes`, `rails_pulse_queries` and `rails_pulse_jobs` tools
+  return both for each item.
 - `GET insights` reads one summary period, `period` (`hour`, `day`, `week` or `month`, default
   `week`), and `at` (ISO 8601) picks the period containing that time; without it, the last
   complete period. One period rather than a window because a P95 cannot be combined across

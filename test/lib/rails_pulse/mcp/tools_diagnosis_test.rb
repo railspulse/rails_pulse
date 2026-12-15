@@ -465,6 +465,32 @@ module RailsPulse
         assert_includes with["summary"], "matching 'nothing'"
       end
 
+      JUDGED = {
+        "usual_p95_ms" => 620.0,
+        "thresholds" => { "slow_ms" => 620.0, "very_slow_ms" => 1240.0, "critical_ms" => 2480.0, "source" => "baseline" }
+      }.freeze
+
+      test "routes, queries and jobs carry each item's usual P95 and thresholds" do
+        {
+          Tools::Routes  => [ "/routes", ROUTES_RESPONSE, "routes" ],
+          Tools::Queries => [ "/queries", QUERIES_RESPONSE, "queries" ],
+          Tools::Jobs    => [ "/jobs", JOBS_RESPONSE, "jobs" ]
+        }.each do |tool, (path, response, key)|
+          judged = response.merge("data" => [ response["data"].first.merge(JUDGED) ])
+          _, data = call(tool, client(path => judged))
+
+          assert_equal JUDGED, data[key].first.slice("usual_p95_ms", "thresholds"), tool.name
+        end
+      end
+
+      # An app on an older Rails Pulse does not return either field.
+      test "an API without usual P95s gives nulls rather than an error" do
+        _, data = call(Tools::Routes, client("/routes" => ROUTES_RESPONSE))
+
+        assert_nil data["routes"].first["usual_p95_ms"]
+        assert_nil data["routes"].first["thresholds"]
+      end
+
       test "routes handles API error" do
         result = Tools::Routes.call(server_context: { client: error_client })
 

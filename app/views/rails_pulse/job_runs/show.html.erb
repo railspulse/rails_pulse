@@ -17,7 +17,7 @@
           <dd><%= @run.enqueued_at.strftime("%b %d, %Y %l:%M:%S %p") %></dd>
         <% end %>
         <dt>Duration</dt>
-        <dd><%= number_to_human(@run.duration || 0, units: { unit: "ms", thousand: "s" }, precision: 2) %></dd>
+        <dd><%= number_to_human(@run.duration || 0, units: { unit: "ms", thousand: "s" }, precision: 2) %> <%= times_usual_tag(:job, @run.duration, @job) %></dd>
         <dt>Attempts</dt>
         <dd><%= @run.attempts %></dd>
         <dt>Queue</dt>

@@ -13,7 +13,9 @@ module RailsPulse
         description "Find the most expensive SQL queries for a time period: execution count, average/max/total time, " \
                     "and N+1 detection. Use this to see which queries are worth optimising. A list cuts each " \
                     "query's sql to #{SQL_LENGTH} characters and sets sql_truncated on the ones it cut; call again " \
-                    "with a query's hashed_sql and the same period (or since/until) to get its full SQL."
+                    "with a query's hashed_sql and the same period (or since/until) to get its full SQL. " \
+                    "usual_p95_ms is each query's own normal P95 (null without enough history) and thresholds its " \
+                    "slow, very slow and critical lines."
 
         annotations(
           read_only_hint: true,
@@ -112,6 +114,8 @@ module RailsPulse
             executions: stats["executions"],
             avg_duration_ms: stats["avg_duration_ms"],
             p95_duration_ms: stats.dig("distribution", "p95_ms"),
+            usual_p95_ms: query["usual_p95_ms"],
+            thresholds: query["thresholds"],
             max_duration_ms: stats["max_duration_ms"],
             total_duration_ms: stats["total_duration_ms"],
             n_plus_one: {

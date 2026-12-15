@@ -28,6 +28,33 @@ module RailsPulse
       "#{values}, #{source}."
     end
 
+    LINE_COLORS = { slow: "text-warning", very_slow: "text-warning", critical: "text-negative" }.freeze
+
+    # "4.5× its usual P95", or nil when there is nothing sound to compare
+    # with (Thresholds.times_usual).
+    def times_usual_text(kind, duration, subject)
+      times = RailsPulse::Thresholds.times_usual(kind, duration, subject)
+      return if times.nil?
+
+      "#{times < 0.1 ? "under 0.1" : number_with_delimiter(times.round(1))}× its usual P95"
+    end
+
+    # The same, beside a request's or job run's duration: coloured by the
+    # line the duration has reached, with the usual P95 and the lines in the
+    # tooltip. nil when there is no ratio to show.
+    def times_usual_tag(kind, duration, subject)
+      text = times_usual_text(kind, duration, subject)
+      return if text.nil?
+
+      lines = kind == :route ? RailsPulse::Thresholds.request_lines(subject) : RailsPulse::Thresholds.lines(kind, subject)
+      reached = RailsPulse::Thresholds.line_reached(duration, lines)
+      usual = RailsPulse::Thresholds.usual_p95(subject).round
+      title = "This #{SUBJECT_NAMES.fetch(kind)}'s usual P95 is #{usual}ms. Slow ≥ #{lines[:slow].round}ms · " \
+              "very slow ≥ #{lines[:very_slow].round}ms · critical ≥ #{lines[:critical].round}ms"
+
+      content_tag(:span, text, class: LINE_COLORS.fetch(reached, "text-subtle"), title: title, data: { times_usual: reached || "normal" })
+    end
+
     # The short form of attention_threshold_explanation, shown under the
     # Needs Attention title at all times.
     def attention_threshold_rule
