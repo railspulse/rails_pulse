@@ -1,6 +1,7 @@
 require "test_helper"
 require "generators/rails_pulse/install_generator"
 require_relative "../support/generator_test_helpers"
+require "ripper"
 
 class InstallGeneratorTest < Rails::Generators::TestCase
   include GeneratorTestHelpers
@@ -18,19 +19,11 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
   # Single Database Tests
 
-  test "single database install copies schema file" do
+  test "single database install copies no table script and no separate migrations folder" do
     run_generator
 
-    assert_file "db/rails_pulse_schema.rb" do |content|
-      assert_match(/RailsPulse::Schema = lambda/, content)
-      assert_match(/create_table :rails_pulse_routes/, content)
-    end
-  end
-
-  test "single database install creates rails_pulse_migrate directory" do
-    run_generator
-
-    assert_file "db/rails_pulse_migrate/.keep"
+    assert_no_file "db/rails_pulse_schema.rb"
+    assert_no_directory "db/rails_pulse_migrate"
   end
 
   test "single database install copies initializer" do
@@ -38,7 +31,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     assert_file "config/initializers/rails_pulse.rb" do |content|
       assert_match(/RailsPulse.configure/, content)
-      assert_match(/schema_dump: false/, content)
+      assert_no_match(/schema_dump: false/, content)
       assert_match(/migrations_paths: db\/rails_pulse_migrate/, content)
       assert_match(/config\.async = false if Rails\.env\.test\?/, content)
     end
@@ -49,7 +42,21 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
       assert_match(/class InstallRailsPulseTables/, content)
-      assert_match(/RailsPulse::Schema.call/, content)
+      assert_match(/connection\.create_table :rails_pulse_routes/, content)
+      assert_no_match(/RailsPulse::Schema/, content)
+      assert_no_match(/rails_pulse_schema\.rb/, content)
+    end
+  end
+
+  test "the install migration creates every Rails Pulse table and is valid Ruby" do
+    run_generator
+
+    assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
+      RailsPulse::Generators::BaseMethods::RAILS_PULSE_TABLES.each do |table|
+        assert_includes content, "connection.create_table :#{table} "
+        assert_includes content, "drop_table :#{table}, if_exists: true"
+      end
+      assert Ripper.sexp(content), "generated migration does not parse"
     end
   end
 
@@ -61,29 +68,25 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
   # Separate Database Tests
 
-  test "separate database install copies schema file" do
+  test "separate database install copies no table script" do
     run_generator [ "--database=separate" ]
 
-    assert_file "db/rails_pulse_schema.rb"
+    assert_no_file "db/rails_pulse_schema.rb"
   end
 
-  test "separate database install creates rails_pulse_migrate directory" do
+  test "separate database install puts the installation migration in db/rails_pulse_migrate" do
     run_generator [ "--database=separate" ]
 
-    assert_file "db/rails_pulse_migrate/.keep"
+    assert_migration "db/rails_pulse_migrate/install_rails_pulse_tables.rb" do |content|
+      assert_match(/connection\.create_table :rails_pulse_routes/, content)
+    end
+    assert_no_directory "db/migrate"
   end
 
-  test "separate database install does not create installation migration" do
-    run_generator [ "--database=separate" ]
-
-    # Should not create migration in db/migrate for separate database
-    assert_no_file "db/migrate/install_rails_pulse_tables.rb"
-  end
-
-  test "separate database install message includes schema_dump false" do
+  test "separate database install message leaves schema dumping to Rails" do
     output = run_generator [ "--database=separate" ]
 
-    assert_match(/schema_dump: false/, output)
+    assert_no_match(/schema_dump: false/, output)
     assert_match(/migrations_paths: db\/rails_pulse_migrate/, output)
     refute_match(/database_tasks:\s*false/, output)
   end

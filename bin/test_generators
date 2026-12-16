@@ -64,6 +64,7 @@ class GeneratorTester
       files_to_backup = [
         "config/initializers/rails_pulse.rb",
         "db/rails_pulse_schema.rb",
+        "db/rails_pulse_cloud_schema.rb",
         "db/rails_pulse_migrate"
       ]
 
@@ -133,8 +134,7 @@ class GeneratorTester
       output = run_command("bin/rails generate rails_pulse:install", capture: true)
 
       # Verify files created
-      assert_file_exists "db/rails_pulse_schema.rb", "Schema file created"
-      assert_file_exists "db/rails_pulse_migrate/.keep", "Migration directory created"
+      assert_no_file_matches "db/rails_pulse_schema.rb", "No table script copied into the app"
       assert_file_exists "config/initializers/rails_pulse.rb", "Initializer created"
       assert_file_matches "db/migrate/*install_rails_pulse*.rb", "Installation migration created"
 
@@ -193,10 +193,10 @@ class GeneratorTester
     Dir.chdir(test_dir) do
       output = run_command("bin/rails generate rails_pulse:install --database=separate", capture: true)
 
-      assert_file_exists "db/rails_pulse_schema.rb", "Schema file created"
-      assert_file_exists "db/rails_pulse_migrate/.keep", "Migration directory created"
+      assert_no_file_matches "db/rails_pulse_schema.rb", "No table script copied into the app"
       assert_file_exists "config/initializers/rails_pulse.rb", "Initializer created"
-      assert_no_file_matches "db/migrate/*install_rails_pulse*.rb", "No installation migration (correct for separate DB)"
+      assert_file_matches "db/rails_pulse_migrate/*install_rails_pulse*.rb", "Installation migration created in db/rails_pulse_migrate"
+      assert_no_file_matches "db/migrate/*install_rails_pulse*.rb", "No installation migration in db/migrate"
 
       assert_output_includes output, "Separate Database Setup", "Correct setup type"
       assert_output_includes output, "rails_pulse:", "Database config instructions"

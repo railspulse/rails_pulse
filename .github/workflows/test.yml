@@ -192,8 +192,8 @@ jobs:
     - name: Upgrade a separate database from the 0.2.7 baseline
       run: BASELINE=V027 bin/test_separate_database_upgrade
 
-    - name: Prepare empty separate databases with migration files present
-      run: bin/test_separate_database_prepare
+    - name: Install into a temporary app and prepare new, empty and existing databases
+      run: bin/test_database_prepare
 
   system:
     runs-on: ubuntu-latest

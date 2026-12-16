@@ -457,8 +457,79 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     end
   end
 
+  test "load_rails_pulse leaves an app with the install migration to Rails" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(true)
+    Object.any_instance.expects(:load_rails_pulse_schema_files).never
+
+    output = reenable_and_capture("db:schema:load_rails_pulse") do
+      Rake::Task["db:schema:load_rails_pulse"].invoke
+    end
+
+    assert_includes output, "Run: rails db:prepare"
+  end
+
+  test "load_rails_pulse does not load Rails' own schema dump" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(false)
+    Object.any_instance.expects(:load_rails_pulse_schema_files).never
+
+    with_schema_file("ActiveRecord::Schema[8.1].define(version: 1) do\nend\n") do
+      output = reenable_and_capture("db:schema:load_rails_pulse") do
+        Rake::Task["db:schema:load_rails_pulse"].invoke
+      end
+
+      assert_includes output, "schema file not found"
+    end
+  end
+
+  # Database task hook tests
+
+  test "the hooks build the database only from a table script with no install migration" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(false)
+
+    with_schema_file("RailsPulse::Schema = lambda { |connection| }\n") do
+      assert_predicate self, :rails_pulse_table_script_builds_database?
+    end
+  end
+
+  test "the hooks stand down once the app has the install migration" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(true)
+
+    with_schema_file("RailsPulse::Schema = lambda { |connection| }\n") do
+      assert_not rails_pulse_table_script_builds_database?
+    end
+  end
+
+  test "the hooks stand down when db/rails_pulse_schema.rb is Rails' schema dump" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(false)
+
+    with_schema_file("ActiveRecord::Schema[8.1].define(version: 1) do\nend\n") do
+      assert_not rails_pulse_table_script_builds_database?
+    end
+  end
+
+  test "the hooks stand down on a single database" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(false)
+
+    assert_not rails_pulse_table_script_builds_database?
+  end
+
+  test "an install migration is found in db/rails_pulse_migrate by name" do
+    with_temporary_migrations_dir("20990101000000_install_rails_pulse_tables.rb" => "") do
+      assert_predicate self, :rails_pulse_install_migration?
+    end
+    with_temporary_migrations_dir("20990101000000_test_feature.rb" => "") do
+      assert_not rails_pulse_install_migration?
+    end
+  end
+
   test "load_rails_pulse reports a missing schema file" do
     Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_install_migration?).returns(false)
     schema_file = Rails.root.join("db/rails_pulse_schema.rb")
     schema_file.stubs(:exist?).returns(false)
     Rails.root.stubs(:join).with("db/rails_pulse_schema.rb").returns(schema_file)
@@ -515,6 +586,16 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     yield
   ensure
     FileUtils.remove_entry(dir) if dir
+  end
+
+  def with_schema_file(content)
+    file = Tempfile.new([ "rails_pulse_schema", ".rb" ])
+    file.write(content)
+    file.close
+    Rails.root.stubs(:join).with("db/rails_pulse_schema.rb").returns(Pathname.new(file.path))
+    yield
+  ensure
+    file&.unlink
   end
 
   def with_env(overrides)

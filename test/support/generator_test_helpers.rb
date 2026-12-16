@@ -1,6 +1,6 @@
 module GeneratorTestHelpers
   def schema_content
-    File.read(File.expand_path("../../lib/generators/rails_pulse/templates/db/rails_pulse_schema.rb", __dir__))
+    File.read(File.expand_path("../../db/rails_pulse_schema.rb", __dir__))
   end
 
   def single_database_yml

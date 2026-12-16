@@ -86,15 +86,27 @@ test "detects separate database setup from database.yml" do
     end
 
     assert_match(/Detected database setup: separate/, output)
-    assert_no_match(/schema detected but no tables found/, output)
+    assert_no_match(/detected but no tables found/, output)
   end
 
-  test "detects schema_only when schema exists but no tables" do
+  test "detects schema_only when a table script exists but no tables" do
     output = mock_no_tables_exist do
       run_generator([], {})
     end
 
-    assert_match(/schema detected but no tables found/, output)
+    assert_match(/files detected but no tables found/, output)
+  end
+
+  test "points at db:migrate when the install migration exists but no tables" do
+    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+
+    output = mock_no_tables_exist do
+      run_generator([], {})
+    end
+
+    assert_match(/install migration has not been run\. Run: rails db:migrate/, output)
   end
 
   test "detects not_installed when no schema and no tables" do
@@ -145,13 +157,39 @@ test "detects separate database setup from database.yml" do
     assert_operator File.basename(copied.first).to_i, :>, 20261001000000
   end
 
-  test "upgrade refreshes the Cloud schema file of an app that installed Cloud" do
+  test "upgrade rewrites install migrations that load a table script and removes the scripts" do
     File.write(File.join(destination_root, "config/database.yml"), single_database_yml)
-    File.write(File.join(destination_root, "db/rails_pulse_cloud_schema.rb"), "# an older Cloud schema\n")
+    File.write(File.join(destination_root, "db/rails_pulse_cloud_schema.rb"), "RailsPulse::CloudSchema = lambda { |connection| }\n")
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20250101000000_install_rails_pulse_tables.rb"),
+               %(load File.join(Rails.root.to_s, "db/rails_pulse_schema.rb")\n))
+    File.write(File.join(destination_root, "db/migrate/20261006000001_install_rails_pulse_cloud_tables.rb"),
+               %(load File.join(Rails.root.to_s, "db/rails_pulse_cloud_schema.rb")\n))
 
     mock_tables_exist { run_generator([], {}) }
 
-    assert_file "db/rails_pulse_cloud_schema.rb", /RailsPulse::CloudSchema = lambda/
+    assert_file "db/migrate/20250101000000_install_rails_pulse_tables.rb" do |content|
+      assert_match(/connection\.create_table :rails_pulse_routes/, content)
+      assert_no_match(/rails_pulse_schema\.rb/, content)
+    end
+    assert_file "db/migrate/20261006000001_install_rails_pulse_cloud_tables.rb" do |content|
+      assert_match(/connection\.create_table :rails_pulse_cloud_batches/, content)
+      assert_no_match(/rails_pulse_cloud_schema\.rb/, content)
+    end
+    assert_equal 2, Dir.glob(File.join(destination_root, "db/migrate/*_install_rails_pulse_*.rb")).size
+    assert_no_file "db/rails_pulse_schema.rb"
+    assert_no_file "db/rails_pulse_cloud_schema.rb"
+  end
+
+  test "upgrade leaves an install migration that already creates the tables itself" do
+    File.write(File.join(destination_root, "config/database.yml"), single_database_yml)
+    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20250101000000_install_rails_pulse_tables.rb"), "# edited by the app\n")
+
+    mock_tables_exist { run_generator([], {}) }
+
+    assert_file "db/migrate/20250101000000_install_rails_pulse_tables.rb", "# edited by the app\n"
   end
 
   test "upgrade does not add the Cloud schema file to an app that never installed Cloud" do
@@ -323,19 +361,7 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     assert_no_match(/rails rails_pulse:migrate_routes/, output)
   end
 
-  test "separate database upgrade warns when schema_dump is not false" do
-    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml_without_schema_dump)
-    create_gem_migration("add_new_feature", "20251019000000")
-
-    output = mock_tables_exist do
-      run_generator([], { database: "separate" })
-    end
-
-    assert_match(/Add schema_dump: false/, output)
-    assert_match(/rails_pulse_structure\.sql/, output)
-  end
-
-  test "separate database upgrade does not warn when schema_dump is false" do
+  test "separate database upgrade advises removing schema_dump false" do
     File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
     create_gem_migration("add_new_feature", "20251019000000")
 
@@ -343,7 +369,91 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
       run_generator([], { database: "separate" })
     end
 
-    assert_no_match(/Add schema_dump: false/, output)
+    assert_match(/schema_dump: false from the rails_pulse entry/, output)
+    assert_match(/rails db:migrate:rails_pulse and commit/, output)
+  end
+
+  test "separate database upgrade says nothing about schema_dump when it is not set" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml_without_schema_dump)
+    create_gem_migration("add_new_feature", "20251019000000")
+
+    output = mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_no_match(/schema_dump/, output)
+  end
+
+  test "removing schema_dump false is required on Rails 7.2" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    output = mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_match(/IMPORTANT: Remove schema_dump: false/, output)
+    assert_match(/On Rails 7\.2, db:prepare fails on a new database/, output)
+  end
+
+  # Install Migration Adoption Tests
+
+  test "separate database upgrade adds the install migration before every migration already there" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+    FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
+    File.write(File.join(destination_root, "db/rails_pulse_migrate/20260417000001_add_diagnostic_fields.rb"), "")
+    File.write(File.join(destination_root, "db/rails_pulse_migrate/20261101120000_add_other_things.rb"), "")
+
+    output = mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_file "db/rails_pulse_migrate/20260417000000_install_rails_pulse_tables.rb" do |content|
+      assert_match(/connection\.create_table :rails_pulse_routes/, content)
+      assert Ripper.sexp(content), "generated migration does not parse"
+    end
+    assert_match(/Added the Rails Pulse install migration/, output)
+  end
+
+  test "separate database upgrade with no migrations yet puts the install migration ahead of the copies" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+    create_gem_migration("add_new_feature", "20251019000000")
+
+    mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    versions = %w[install_rails_pulse_tables add_new_feature].map do |name|
+      File.basename(Dir.glob(File.join(destination_root, "db/rails_pulse_migrate/*_#{name}.rb")).first).to_i
+    end
+
+    assert_operator versions.first, :<, versions.last
+  end
+
+  test "separate database upgrade removes the table script the install migration replaces" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+
+    mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_no_file "db/rails_pulse_schema.rb"
+  end
+
+  test "separate database upgrade keeps Rails' schema dump and adds no second install migration" do
+    dump = "ActiveRecord::Schema[8.1].define(version: 2026_12_01_000000) do\nend\n"
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml_without_schema_dump)
+    File.write(File.join(destination_root, "db/rails_pulse_schema.rb"), dump)
+    FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
+    File.write(File.join(destination_root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+
+    output = mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_file "db/rails_pulse_schema.rb", dump
+    assert_equal 1, Dir.glob(File.join(destination_root, "db/rails_pulse_migrate/*_install_rails_pulse_tables.rb")).size
+    assert_no_match(/Added the Rails Pulse install migration/, output)
   end
 
   # Missing Column Detection Tests

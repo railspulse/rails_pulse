@@ -107,6 +107,7 @@ module RailsPulse
       end
 
       def print_migrations
+        check_separate_database_setup
         not_copied = gem_migrations_not_in_host
         pending = pending_migrations
 
@@ -125,6 +126,40 @@ module RailsPulse
           output.puts "Migrations: #{pending.size} migration file(s) present but not run:"
           pending.each { |name| output.puts "              #{name}" }
           action "Run pending migrations: #{migrate_command}"
+        end
+      end
+
+      # A separate database needs the install migration for Rails to build it
+      # in a new environment, and Rails 7.2 cannot prepare a new database at
+      # all while schema_dump is false.
+      def check_separate_database_setup
+        return unless config.connects_to.present?
+
+        db_config = pulse_database_config
+        unless install_migration_in?(db_config.migrations_paths || "db/migrate")
+          action "This app has no Rails Pulse install migration, so Rails cannot build a new Rails Pulse database. " \
+                 "Run: rails generate rails_pulse:upgrade"
+        end
+        return unless db_config.configuration_hash[:schema_dump] == false
+
+        text = "Remove schema_dump: false from the rails_pulse entry in config/database.yml, " \
+               "then run rails db:migrate:rails_pulse and commit the schema file Rails writes"
+        if Rails.gem_version < Gem::Version.new("8.0")
+          action "#{text}. On Rails 7.2, db:prepare fails on a new database while it is set."
+        else
+          suggest "#{text}; it is no longer needed."
+        end
+      rescue StandardError
+        nil
+      end
+
+      def pulse_database_config
+        RailsPulse::ApplicationRecord.connection_db_config
+      end
+
+      def install_migration_in?(paths)
+        Array(paths).any? do |path|
+          Dir.glob(Rails.root.join(path, "*_install_rails_pulse_tables.rb").to_s).any?
         end
       end
 

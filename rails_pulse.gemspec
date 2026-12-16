@@ -57,7 +57,7 @@ Gem::Specification.new do |spec|
 
     Then restart ALL processes together. A rolling restart that leaves old
     processes against the new schema breaks tracking and the routes dashboard.
-    Separate database: set schema_dump: false and delete db/rails_pulse_structure.sql.
+    Separate database: the upgrade adds an install migration; remove schema_dump: false.
     Exception tracking is inserted as disabled; set track_exceptions = true to opt in.
 
     New install? Run: rails generate rails_pulse:install

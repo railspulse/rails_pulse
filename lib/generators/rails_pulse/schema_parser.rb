@@ -11,20 +11,6 @@ module RailsPulse
         @schema_path = schema_path
       end
 
-      # Extract table names from schema file
-      # Returns array of table names from required_tables or fallback to default list
-      def extract_table_names
-        return BaseMethods::RAILS_PULSE_TABLES unless File.exist?(schema_path)
-
-        schema_content = File.read(schema_path)
-        if match = schema_content.match(/required_tables\s*=\s*\[(.*?)\]/m)
-          table_names = match[1].scan(/:(\w+)/).flatten
-          return table_names.map(&:to_s)
-        end
-
-        BaseMethods::RAILS_PULSE_TABLES
-      end
-
       # Parse schema to extract expected columns for all tables
       # Returns hash of table_name => { column_name => { type:, comment: } }
       def extract_expected_schema
