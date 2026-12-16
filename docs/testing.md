@@ -15,11 +15,12 @@ rake test_migrations                 # upgrade regression tests only
 npm run test:js                      # Vitest + JSDOM for Stimulus controllers
 bin/test_generators                  # install + upgrade generators against a scratch app
 bin/test_separate_database_upgrade   # upgrade from a schema baseline with config.connects_to; BASELINE=V027 for the oldest
+bin/test_separate_database_prepare   # db:prepare on new and empty separate databases, in a temporary app
 ```
 
 Never run a bare `rails test` over the repo: it includes `test/migrations/`, whose non-transactional upgrade test rebuilds the database from a v0.2.7 snapshot mid-suite and breaks every fixture-dependent test after it.
 
-CI (`.github/workflows/test.yml`) runs the Ruby × Rails matrix on SQLite and PostgreSQL, a MySQL job, system tests, the separate-database upgrade smoke test on SQLite and PostgreSQL, RuboCop, Brakeman, ESLint, JS tests, generator tests, a gem build, and a changelog check. One matrix cell sets `COVERAGE=true` so the SimpleCov thresholds are enforced.
+CI (`.github/workflows/test.yml`) runs the Ruby × Rails matrix on SQLite and PostgreSQL, a MySQL job, system tests, the separate-database upgrade and `db:prepare` smoke tests on SQLite and PostgreSQL, RuboCop, Brakeman, ESLint, JS tests, generator tests, a gem build, and a changelog check. One matrix cell sets `COVERAGE=true` so the SimpleCov thresholds are enforced.
 
 The matrix installs from `gemfiles/rails_*.gemfile.lock`, not the root `Gemfile.lock`. Dependabot only reads files named `Gemfile`, so it never updates them; `.github/workflows/refresh-appraisal-lockfiles.yml` refreshes them every Monday (minor and patch releases, never a new major version) and opens a pull request.
 

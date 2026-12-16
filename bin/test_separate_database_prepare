@@ -1,0 +1,244 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Separate-database db:prepare smoke test.
+#
+# Writes a small host app to a temporary directory, installs Rails Pulse on a
+# separate database with the install generator, copies the gem's migrations with
+# the upgrade generator, and then runs db:prepare the ways a host does: on
+# databases that do not exist (a new server, CI, a new checkout), on ones a failed
+# run left empty, and again on ones already prepared. Exits 1 on the first failure
+# and drops what it created. The dummy app and its databases are not touched.
+#
+#   DB=sqlite3 bin/test_separate_database_prepare
+#   DB=postgresql bin/test_separate_database_prepare   # POSTGRES_* env as for rake test
+#   DB=mysql2 bin/test_separate_database_prepare       # MYSQL_* env as for rake test
+
+require "fileutils"
+require "open3"
+require "tmpdir"
+require_relative "../test/support/rails_pulse_console"
+
+ROOT = File.expand_path("..", __dir__)
+
+class SeparateDatabasePrepareTest
+  ENVIRONMENTS = %w[development test production].freeze
+  MIGRATION_COUNT = Dir.glob(File.join(ROOT, "db/rails_pulse_migrate/*.rb")).size
+
+  def initialize
+    @db = ENV.fetch("DB", "sqlite3")
+    @db = "mysql2" if @db == "mysql"
+    @env = {
+      "BUNDLE_GEMFILE" => ENV.fetch("BUNDLE_GEMFILE", File.join(ROOT, "Gemfile")),
+      "DISABLE_DATABASE_ENVIRONMENT_CHECK" => "1",
+      "SECRET_KEY_BASE" => "smoke-test",
+      "DATABASE_URL" => nil,
+      "SKIP_TEST_DATABASE" => nil,
+      "RAILS_ENV" => nil,
+      "RACK_ENV" => nil
+    }
+    @failures = []
+    @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def run
+    puts
+    puts RailsPulseConsole.rule("RAILS PULSE", RailsPulseConsole.dim("separate-database db:prepare · #{@db}"))
+    puts
+
+    Dir.mktmpdir("rails_pulse_prepare") do |dir|
+      @app = dir
+      run_steps
+    ensure
+      drop_databases if File.exist?(File.join(dir, "config/database.yml"))
+    end
+  rescue StopIteration
+    # a step already reported the failure
+  ensure
+    finish
+  end
+
+  private
+
+  def run_steps
+    step("Install Rails Pulse on a separate database") do
+      write_app
+      rails "generate rails_pulse:install --database=separate"
+      connect_rails_pulse_models
+      drop_databases
+    end
+    step("db:prepare builds new databases with no migration files present") do
+      expect_prepared("development", "test")
+    end
+    step("rails generate rails_pulse:upgrade copies the migrations") do
+      # The generator copies every migration the app has no file for.
+      rails "generate rails_pulse:upgrade --database=separate"
+      copied = Dir.glob(File.join(@app, "db/rails_pulse_migrate/*.rb")).size
+      raise "expected #{MIGRATION_COUNT} migrations, found #{copied}" unless copied == MIGRATION_COUNT
+    end
+    step("db:prepare in development builds missing development and test databases") do
+      drop_databases
+      expect_prepared("development", "test")
+    end
+    step("db:prepare in production builds a missing database") do
+      expect_prepared("production")
+    end
+    step("db:prepare builds databases that exist but are empty") do
+      drop_databases
+      rails "db:create"
+      expect_prepared("development", "test")
+    end
+    step("A second db:prepare keeps the data") do
+      runner("development", "RailsPulse::Route.create!(path: '/kept', http_methods: [ 'GET' ].to_json)")
+      expect_prepared("development", "test")
+      count = runner("development", 'puts "routes=#{RailsPulse::Route.count}"')
+      raise "the route was lost:\n#{count}" unless count.include?("routes=1")
+    end
+  end
+
+  # db:prepare in the first environment, then each environment has the app's own
+  # table in the primary database only, the Rails Pulse tables in the other only,
+  # and every migration recorded.
+  def expect_prepared(*environments)
+    rails "db:prepare", environments.first
+    environments.each do |environment|
+      out = runner(environment, <<~'RUBY')
+        primary = ActiveRecord::Base.connection
+        pulse = RailsPulse::ApplicationRecord.connection
+        puts "widgets=#{primary.table_exists?(:widgets)}/#{pulse.table_exists?(:widgets)}"
+        puts "routes=#{primary.table_exists?(:rails_pulse_routes)}/#{pulse.table_exists?(:rails_pulse_routes)}"
+        puts "schema=#{RailsPulse::SchemaCheck.missing.inspect}"
+        puts "pending=#{RailsPulse::ApplicationRecord.connection_pool.migration_context.open.pending_migrations.size}"
+      RUBY
+      [ "widgets=true/false", "routes=false/true", "schema={}", "pending=0" ].each do |line|
+        raise "#{environment}: expected #{line}, got:\n#{out}" unless out.lines.map(&:chomp).include?(line)
+      end
+    end
+  end
+
+  def step(label)
+    yield
+    puts RailsPulseConsole.line(:ok, label)
+  rescue => e
+    @failures << label
+    puts RailsPulseConsole.line(:fail, label)
+    e.message.each_line { |line| puts "        #{RailsPulseConsole.paint(line.chomp, :red)}" }
+    raise StopIteration
+  end
+
+  def rails(args, environment = "development")
+    out, status = Open3.capture2e(@env.merge("RAILS_ENV" => environment), RbConfig.ruby, "bin/rails", *args.split, chdir: @app)
+    raise "bin/rails #{args} (#{environment}) failed:\n#{out}" unless status.success?
+
+    out
+  end
+
+  def runner(environment, script)
+    File.write(File.join(@app, "step.rb"), script)
+    rails "runner step.rb", environment
+  end
+
+  def drop_databases
+    ENVIRONMENTS.each do |environment|
+      rails "db:drop", environment
+    end
+    FileUtils.rm_f(File.join(@app, "db/schema.rb"))
+  end
+
+  def connect_rails_pulse_models
+    path = File.join(@app, "config/initializers/rails_pulse.rb")
+    File.write(path, File.read(path) + <<~RUBY)
+
+      RailsPulse.configure do |config|
+        config.connects_to = { database: { writing: :rails_pulse, reading: :rails_pulse } }
+      end
+    RUBY
+  end
+
+  def write_app
+    write "bin/rails", <<~RUBY
+      APP_PATH = File.expand_path("../config/application", __dir__)
+      require "bundler/setup"
+      require "rails/commands"
+    RUBY
+    write "Rakefile", <<~RUBY
+      require_relative "config/application"
+      Rails.application.load_tasks
+    RUBY
+    write "config/application.rb", <<~RUBY
+      require "rails/all"
+      require "rails_pulse"
+
+      class PrepareSmokeApp < Rails::Application
+        config.root = File.expand_path("..", __dir__)
+        config.load_defaults Rails::VERSION::STRING.to_f
+        config.eager_load = false
+        config.logger = Logger.new(File::NULL)
+      end
+    RUBY
+    write "config/environment.rb", <<~RUBY
+      require_relative "application"
+      Rails.application.initialize!
+    RUBY
+    write "config/routes.rb", <<~RUBY
+      Rails.application.routes.draw { mount RailsPulse::Engine => "/rails_pulse" }
+    RUBY
+    write "db/migrate/20250101000000_create_widgets.rb", <<~RUBY
+      class CreateWidgets < ActiveRecord::Migration[7.2]
+        def change
+          create_table(:widgets) { |t| t.string :name }
+        end
+      end
+    RUBY
+    FileUtils.mkdir_p(File.join(@app, "storage"))
+    write "config/database.yml", database_yml
+  end
+
+  def database_yml
+    ENVIRONMENTS.map do |environment|
+      <<~YAML
+        #{environment}:
+          primary:
+        #{connection_settings("#{environment}_primary")}
+          rails_pulse:
+        #{connection_settings("#{environment}_pulse")}
+            migrations_paths: db/rails_pulse_migrate
+            schema_dump: false
+      YAML
+    end.join
+  end
+
+  def connection_settings(name)
+    settings = case @db
+    when "sqlite3"
+      { adapter: "sqlite3", database: "storage/#{name}.sqlite3" }
+    when "postgresql"
+      { adapter: "postgresql", database: "rp_prepare_smoke_#{name}",
+        host: ENV.fetch("POSTGRES_HOST", "localhost"), port: ENV.fetch("POSTGRES_PORT", "5432"),
+        username: ENV.fetch("POSTGRES_USERNAME", "postgres"), password: ENV.fetch("POSTGRES_PASSWORD", "") }
+    when "mysql2"
+      { adapter: "mysql2", database: "rp_prepare_smoke_#{name}", encoding: "utf8mb4",
+        host: ENV.fetch("MYSQL_HOST", "127.0.0.1"), port: ENV.fetch("MYSQL_PORT", "3306"),
+        username: ENV.fetch("MYSQL_USERNAME", "root"), password: ENV.fetch("MYSQL_PASSWORD", "") }
+    else
+      abort "Unknown DB #{@db}; one of sqlite3, postgresql, mysql2"
+    end
+    settings.map { |key, value| "    #{key}: #{value.to_s.inspect}" }.join("\n")
+  end
+
+  def write(relative, content)
+    path = File.join(@app, relative)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
+
+  def finish
+    puts
+    left, colour = @failures.empty? ? [ "PASS", :green ] : [ "FAIL", :red ]
+    puts RailsPulseConsole.rule(left, RailsPulseConsole.duration(Process.clock_gettime(Process::CLOCK_MONOTONIC) - @started), color: colour)
+    puts
+    exit(1) if @failures.any?
+  end
+end
+
+SeparateDatabasePrepareTest.new.run

@@ -201,6 +201,40 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     assert_kind_of Rake::Task, task
   end
 
+  # Rails' own db:prepare action migrates, so only a prerequisite can build an
+  # empty database first. bin/test_separate_database_prepare runs the whole task
+  # against separate databases, which this single-database suite does not have.
+  test "db:prepare builds empty separate databases before any of its actions" do
+    assert_includes Rake::Task["db:prepare"].prerequisite_tasks,
+      Rake::Task["db:schema:load_rails_pulse_into_empty_databases"]
+  end
+
+  test "building empty databases leaves a database shared with the app alone" do
+    Object.any_instance.stubs(:separate_database_setup?).returns(true)
+    Object.any_instance.stubs(:rails_pulse_routes_table_exists?).returns(false)
+
+    output = reenable_and_capture("db:schema:load_rails_pulse_into_empty_databases") do
+      Rake::Task["db:schema:load_rails_pulse_into_empty_databases"].invoke
+    end
+
+    assert_empty output
+  end
+
+  test "db:prepare environments include test only in development" do
+    ActiveRecord::Tasks::DatabaseTasks.stubs(:env).returns("development")
+
+    with_env("SKIP_TEST_DATABASE" => nil, "DATABASE_URL" => nil) do
+      assert_equal %w[development test], rails_pulse_environments_to_prepare
+    end
+    with_env("SKIP_TEST_DATABASE" => "1", "DATABASE_URL" => nil) do
+      assert_equal %w[development], rails_pulse_environments_to_prepare
+    end
+
+    ActiveRecord::Tasks::DatabaseTasks.stubs(:env).returns("production")
+
+    assert_equal %w[production], rails_pulse_environments_to_prepare
+  end
+
   test "db:setup hook is defined" do
     task = Rake::Task["db:setup"]
 
