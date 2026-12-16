@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On a separate-database install, `db:prepare` now builds a missing or empty Rails Pulse database from the schema file before migrating, so it no longer fails on a new server, CI or a fresh checkout once `rails generate rails_pulse:upgrade` has copied migrations (#483).
+- An app created with `rails new --minimal` no longer fails to boot in development with "undefined method 'minutes'".
 - `GET api/v1/queries` and `GET api/v1/routes` (and the CLI and MCP tools that use them) now read windowed counts, totals and rankings from summaries, so a 7-day query window no longer times out on large installs and the figures cover all traffic, not just the requests stored in full (#482). Windows widen to whole hours or days, reported in `meta.window`; `queries` with a `route` filter still counts stored requests only, and the MCP tool now says so.
 - Recording long SQL that contains non-ASCII text (an accented name in a literal or comment) no longer slows down quadratically with its length, and each distinct statement in a request is now normalized once instead of at least twice, so tracking query-heavy requests costs less (#497).
 - Deployment markers on the charts now show their time in the same zone as the rest of the dashboard, rather than the browser's (#403).
