@@ -242,6 +242,26 @@ module RailsPulse
         assert_includes Tools::Queries.input_schema.to_h[:properties][:hashed_sql][:description], "period"
       end
 
+      test "queries reports the bounds its figures were read over beside the ones asked for" do
+        response = QUERIES_RESPONSE.merge("meta" => {
+          "total" => 2, "window" => { "since" => "2026-06-01T09:00:00Z", "until" => "2026-06-01T12:00:00Z" },
+          "source_locations_note" => "source_locations are read from the latest stored operations"
+        })
+        _, data = call(Tools::Queries, client("/queries" => response), since: "2026-06-01T09:20:00Z", until: "2026-06-01T12:00:00Z")
+
+        assert_equal "2026-06-01T09:20:00Z", data["window"]["since"]
+        assert_equal "2026-06-01T09:00:00Z", data["window"]["measured_since"]
+        assert_includes data["note"], "latest stored operations"
+      end
+
+      test "queries for one route says its counts leave out requests not stored in full" do
+        response = QUERIES_RESPONSE.merge("meta" => { "total" => 2, "sampled_detail" => true })
+        _, data = call(Tools::Queries, client("/queries" => response), route: 7)
+
+        assert_includes data["note"], "stored in full"
+        refute_includes data["window"].keys, "measured_since"
+      end
+
       test "queries handles no data" do
         _, data = call(Tools::Queries, client)
 

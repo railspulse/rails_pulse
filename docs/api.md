@@ -112,8 +112,8 @@ header.
   describe, the `since` and `until` actually read, and a `basis`. They are merged from the
   duration histograms every summary row keeps, plus the raw rows not summarized yet, so they
   reach as far back as summaries do, whatever cleanup has deleted. Summaries cover whole
-  periods, so the window is widened to the hours it touches (days, past
-  `hourly_summary_retention`), and `since`/`until` say so. `basis` is `exact` when every
+  periods, so the window is widened to the hours it touches (days, where cleanup has
+  deleted the hourly summaries past `hourly_summary_retention`), and `since`/`until` say so. `basis` is `exact` when every
   duration came from raw rows and `approximate` when histograms were merged: each percentile is
   then within about 5%, while the mean, minimum and maximum stay exact. The object is just a
   `note` instead when a summary in the window was written before summaries stored histograms
@@ -122,7 +122,16 @@ header.
   summaries are kept per query rather than per query and route. `jobs` also fills its flat
   `p95_duration` and `p99_duration` from it; where it is withheld, those are given only when one
   summarized period holds every run in the window, and `stats.percentiles_note` says why
-  otherwise. The other `routes` and `queries` stats are still counted from raw rows.
+  otherwise.
+- The rest of `routes` and `queries` stats, and the ranking `sort` gives, come from the same
+  summaries and not yet summarized rows as the distribution, so they count all traffic whatever
+  `store_full_details` keeps. `meta.window` holds the `since` and `until` actually read. Two
+  query stats are not in summaries: `source_locations` and `max_repetition_count` are read from
+  each query's latest stored operations in the window, up to 1,000 of them (fewer on pages of more
+  than 50 queries), and `meta.source_locations_note` says how many. `queries` with a `route`
+  filter is the exception: summaries are not kept per query and route, so everything is counted
+  from stored operations, and `meta.sampled_detail` is `true` when those are only part of the
+  traffic.
 - `routes`, `queries` and `jobs` say what each record's durations are judged against, with or
   without a window. `usual_p95_ms` is the record's own P95 over `config.baseline_window`, rebuilt
   daily, and `null` until it has three days and 100 samples of history. `thresholds` holds its

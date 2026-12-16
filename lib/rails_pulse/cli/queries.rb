@@ -26,8 +26,8 @@ module RailsPulse
         Returns normalized SQL queries Rails Pulse has observed, ordered by ID.
 
         Filter by the time window in which the query was executed (ISO 8601).
-        The filter matches against operation timestamps, not the query creation time,
-        and adds per-query timing stats for the window:
+        The filter matches when the query ran, not when it was first seen, and adds
+        per-query timing stats for the window, widened to the whole hours it touches:
           --since 2026-06-01T00:00:00Z
           --until 2026-06-01T23:59:59Z
 

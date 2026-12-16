@@ -14,11 +14,13 @@ module RailsPulse
             return render json: { error: "Invalid sort. Valid values: #{SORT_COLUMNS.join(', ')}" }, status: :bad_request
           end
 
-          # A route filter is answered from operations, which only the stats
-          # path reads, so it implies a window the same way a sort does.
+          # A route filter asks what ran inside the endpoint, so it implies a
+          # window the same way a sort does.
           if since_start || until_end || sort || params[:route].present?
             since_start ||= 24.hours.ago if until_end.nil?
-            render_with_stats(since_start..until_end, sort || "total_duration")
+            range = since_start..until_end
+            sort ||= "total_duration"
+            params[:route].present? ? render_route_stats(range, sort) : render_stats(range, sort)
           else
             data, meta = paginated(queries_scope.order(:id))
             render json: { data: data.map { |query| QuerySerializer.serialize(query) }, meta: meta }
@@ -35,7 +37,47 @@ module RailsPulse
           scope
         end
 
-        def render_with_stats(range, sort)
+        # Ranked over all traffic, from summaries. Only the call sites and the
+        # repetition count come from stored operations, which is where they
+        # are kept.
+        def render_stats(range, sort)
+          totals = RailsPulse::WindowTotals.queries(range, subjects: queries_scope)
+          ranked = totals.call.sort_by { |total| [ -sort_value(total, sort), total.id ] }
+          page = ranked.drop(offset).first(limit)
+          ids = page.map(&:id)
+
+          queries = RailsPulse::Query.where(id: ids).index_by(&:id)
+          distributions = RailsPulse::WindowDistribution.queries(range).call(ids)
+          recent = RailsPulse::RecentOperations.new(ids, totals.since..totals.until)
+          details = recent.call
+
+          data = page.filter_map do |total|
+            query = queries[total.id]
+            QuerySerializer.serialize(query, stats: total_stats(total, details[total.id], distributions[total.id])) if query
+          end
+
+          meta = { total: ranked.size, limit: limit, offset: offset, window: window_json(totals) }
+          meta[:source_locations_note] = recent_operations_note(recent.per_query)
+          render json: { data: data, meta: meta }
+        end
+
+        def sort_value(total, sort)
+          case sort
+          when "total_duration" then total.duration
+          when "avg_duration"   then total.avg
+          when "executions"     then total.count
+          when "max_duration"   then total.max
+          end
+        end
+
+        def recent_operations_note(per_query)
+          "source_locations and max_repetition_count are read from each query's latest stored operations in the " \
+            "window, up to #{per_query} of them; the other figures count every execution."
+        end
+
+        # Summaries are kept per query, not per query and route, so one
+        # route's share of a query is counted from its stored operations.
+        def render_route_stats(range, sort)
           base = RailsPulse::Operation.where.not(query_id: nil).where(occurred_at: range)
           base = apply_route_filter(base)
           base = base.where(query_id: queries_scope.select(:id)) if params[:hashed_sql].present?
@@ -60,14 +102,9 @@ module RailsPulse
 
           queries = RailsPulse::Query.where(id: rows.map(&:query_id)).index_by(&:id)
           locations = source_locations(base, rows.map(&:query_id))
-          distributions = if params[:route].present?
-            {}
-          else
-            RailsPulse::WindowDistribution.queries(range).call(rows.map(&:query_id))
-          end
           data = rows.filter_map do |row|
             query = queries[row.query_id]
-            QuerySerializer.serialize(query, stats: stats_for(row, locations[row.query_id], distributions[row.query_id])) if query
+            QuerySerializer.serialize(query, stats: route_stats(row, locations[row.query_id])) if query
           end
 
           render json: { data: data, meta: apply_sampled_detail({ total: total, limit: limit, offset: offset }) }
@@ -80,8 +117,6 @@ module RailsPulse
         # Ruby controller name read as the controller action it is recorded as.
         def apply_route_filter(scope)
           route = params[:route].to_s
-          return scope if route.blank?
-
           scope = scope.joins(request: :route)
           return scope.where(rails_pulse_routes: { id: route.to_i }) if route.match?(/\A\d+\z/)
 
@@ -95,8 +130,8 @@ module RailsPulse
 
         # Where each query was issued from, most frequent first. Without this a
         # caller knows a query is slow but not which line of code runs it.
-        # Counted over the same operations as the stats, so with a route filter
-        # a query shared across the app names the call sites in that endpoint.
+        # Counted over the same operations as the stats, so a query shared
+        # across the app names the call sites in this endpoint.
         def source_locations(operations, query_ids, per_query: 3)
           return {} if query_ids.empty?
 
@@ -113,15 +148,28 @@ module RailsPulse
           end
         end
 
-        def stats_for(row, locations, distribution)
+        def total_stats(total, detail, distribution)
+          {
+            executions:           total.count,
+            avg_duration_ms:      total.avg.round(1),
+            max_duration_ms:      total.max.round(1),
+            total_duration_ms:    total.duration.round(1),
+            max_repetition_count: detail&.max_repetition_count,
+            source_locations:     detail&.source_locations || [],
+            distribution:         distribution_json(distribution)
+          }
+        end
+
+        def route_stats(row, locations)
           {
             executions:           row.executions.to_i,
             avg_duration_ms:      row.avg_duration.to_f.round(1),
             max_duration_ms:      row.max_duration.to_f.round(1),
             total_duration_ms:    row.total_duration.to_f.round(1),
             max_repetition_count: row.max_repetition_count&.to_i,
-            source_locations:     locations || []
-          }.merge(distribution: distribution ? distribution_json(distribution) : { note: ROUTE_DISTRIBUTION_NOTE })
+            source_locations:     locations || [],
+            distribution:         { note: ROUTE_DISTRIBUTION_NOTE }
+          }
         end
 
         # Summaries and their histograms are kept per query, not per query and

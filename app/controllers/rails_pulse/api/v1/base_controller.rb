@@ -137,6 +137,12 @@ module RailsPulse
           meta
         end
 
+        # The bounds actually read: summaries cover whole periods, so a window
+        # is widened to the ones it touches.
+        def window_json(totals)
+          { since: totals.since&.utc&.iso8601, until: totals.until.utc.iso8601 }
+        end
+
         # A WindowDistribution::Result as a stats object: the figures, how many
         # durations they describe, the bounds actually read and their basis,
         # or the note saying why they were withheld.

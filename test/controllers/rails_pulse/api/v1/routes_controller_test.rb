@@ -6,8 +6,11 @@ module RailsPulse
       class RoutesControllerTest < ActionDispatch::IntegrationTest
         VALID_TOKEN = "test-api-token"
 
+        # The summary fixtures describe traffic the request fixtures don't
+        # hold, so each test writes the summaries it needs.
         setup do
           RailsPulse.configuration.api_token = VALID_TOKEN
+          RailsPulse::Summary.delete_all
         end
 
         teardown do
@@ -361,6 +364,28 @@ module RailsPulse
           assert_in_delta 480.0, distribution["p95_ms"], 480.0 * 0.05
           assert_equal "approximate", distribution["basis"]
           assert_equal hour.utc.iso8601, distribution["since"]
+        end
+
+        test "time range counts folded requests and their errors" do
+          hour = summarized_route_hour([ 100.0, 300.0 ])
+          RailsPulse::Rollup.create!(
+            rollupable: @window_route, period_start: hour, writer_id: "host:1:folded", count: 98, error_count: 4,
+            sum_duration: 980.0, min_duration: 10.0, max_duration: 10.0,
+            histogram: RailsPulse::DurationHistogram.of([ 10.0 ] * 98).dump
+          )
+          RailsPulse::SummaryService.new("hour", hour).perform
+
+          get rails_pulse.api_v1_routes_path,
+              headers: { "X-Rails-Pulse-Token" => VALID_TOKEN },
+              params: { since: (hour + 5.minutes).iso8601, until: (hour + 1.hour).iso8601, path: "/window" }
+          body = JSON.parse(response.body)
+          stats = body["data"].first["stats"]
+
+          assert_equal 100, stats["request_count"]
+          assert_equal 4, stats["error_count"]
+          assert_in_delta 13.8, stats["avg_duration_ms"]
+          assert_equal({ "since" => hour.utc.iso8601, "until" => (hour + 1.hour).utc.iso8601 }, body["meta"]["window"])
+          refute_includes body["meta"].keys, "sampled_detail"
         end
 
         test "the distribution is withheld with a reason when a summary in the window has no histogram" do

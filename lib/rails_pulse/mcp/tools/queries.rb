@@ -38,7 +38,7 @@ module RailsPulse
             },
             n_plus_one_only: {
               type: "boolean",
-              description: "Only return queries flagged as likely N+1",
+              description: "Only return queries flagged as likely N+1, judged from each query's most recent stored operations",
               default: false
             },
             # rails_pulse_endpoint and rails_pulse_slow_requests hand back an
@@ -75,7 +75,7 @@ module RailsPulse
             queries = queries.select { |q| q[:n_plus_one][:likely] }.first(limit) if n_plus_one_only
 
             payload = {
-              window: window,
+              window: measured_window(window, result),
               sort: sort,
               total_queries: result.dig("meta", "total") || queries.size,
               queries: queries,
@@ -83,6 +83,8 @@ module RailsPulse
               next_steps: build_next_steps(queries)
             }
             payload[:route] = route if route
+            note = coverage_note(result["meta"] || {})
+            payload[:note] = note if note
             payload
           end
         end
@@ -129,6 +131,15 @@ module RailsPulse
             # investigation reaches the code rather than stopping at the SQL.
             source_locations: Array(stats["source_locations"])
           }
+        end
+
+        # What the figures leave out, so a count over stored detail is not
+        # read as all of the traffic.
+        private_class_method def self.coverage_note(meta)
+          return meta["source_locations_note"] unless meta["sampled_detail"]
+
+          "These figures count only the requests Rails Pulse stored in full, which favour slow ones, not all of this " \
+            "endpoint's traffic. Call without route for complete counts and totals."
         end
 
         private_class_method def self.build_summary(queries)

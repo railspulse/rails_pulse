@@ -44,63 +44,57 @@ module RailsPulse
 
         private
 
+        # Ranked over all traffic, from summaries, whatever detail capture
+        # stored.
         def render_with_stats(scope, range, sort)
-          base = RailsPulse::Request.where(occurred_at: range)
-          base = base.where(route_id: scope.select(:id)) if %i[search path controller_action].any? { |name| params[name].present? }
+          totals = RailsPulse::WindowTotals.routes(range, subjects: scope)
+          with_traffic = totals.call
+          # Applied before paging: a route busy enough to qualify can rank
+          # below the limit, and dropping it afterwards returns nothing while
+          # an answer exists.
+          qualifying = with_traffic.select { |total| total.count >= min_requests }
+          ranked = qualifying.sort_by { |total| [ -sort_value(total, sort), total.id ] }
+          page = ranked.drop(offset).first(limit)
+          ids = page.map(&:id)
 
-          # HAVING rather than a filter over the fetched page: a route busy
-          # enough to qualify can rank below the limit, and dropping it after
-          # the fact returns nothing while an answer exists.
-          grouped = base.group(:route_id)
-          grouped = grouped.having("COUNT(*) >= ?", min_requests) if min_requests > 1
-
-          # Grouping yields one row per route, so counting the rows counts the
-          # routes that qualify.
-          routes_with_traffic = base.distinct.count(:route_id)
-          total = min_requests > 1 ? grouped.count.size : routes_with_traffic
-
-          # CASE WHEN on the boolean column itself is valid on SQLite, PostgreSQL
-          # and MySQL alike, so no adapter-specific literal is interpolated.
-          rows = grouped
-            .select(
-              "route_id, COUNT(*) AS request_count, AVG(duration) AS avg_duration, " \
-              "SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS error_count"
-            )
-            # route_id breaks ties so offset pages neither repeat nor skip rows.
-            .order(Arel.sql("#{sort} DESC, route_id ASC"))
-            .limit(limit)
-            .offset(offset)
-            .to_a
-
-          routes = RailsPulse::Route.where(id: rows.map(&:route_id)).index_by(&:id)
-          distributions = RailsPulse::WindowDistribution.routes(range).call(rows.map(&:route_id))
-          data = rows.filter_map do |row|
-            route = routes[row.route_id]
-            RouteSerializer.serialize(route, stats: stats_for(row, distributions[row.route_id])) if route
+          routes = RailsPulse::Route.where(id: ids).index_by(&:id)
+          distributions = RailsPulse::WindowDistribution.routes(range).call(ids)
+          data = page.filter_map do |total|
+            route = routes[total.id]
+            RouteSerializer.serialize(route, stats: stats_for(total, distributions[total.id])) if route
           end
 
-          meta = { total: total, limit: limit, offset: offset }
+          meta = { total: ranked.size, limit: limit, offset: offset, window: window_json(totals) }
           # Lets a caller tell "nothing ran in this window" from "nothing ran
           # often enough", which are different next steps, without asking again
           # at a lower threshold.
           if min_requests > 1
             meta[:min_requests] = min_requests
-            meta[:routes_with_traffic] = routes_with_traffic
+            meta[:routes_with_traffic] = with_traffic.size
           end
 
-          render json: { data: data, meta: apply_sampled_detail(meta) }
+          render json: { data: data, meta: meta }
+        end
+
+        def sort_value(total, sort)
+          case sort
+          when "request_count" then total.count
+          when "avg_duration"  then total.avg
+          when "error_count"   then total.errors
+          end
         end
 
         def min_requests
           integer_param(:min_requests, 1, 1..MAX_INTEGER)
         end
 
-        def stats_for(row, distribution)
+        def stats_for(total, distribution)
           {
-            request_count:   row.request_count.to_i,
-            avg_duration_ms: row.avg_duration.to_f.round(1),
-            error_count:     row.error_count.to_i
-          }.merge(distribution: distribution_json(distribution))
+            request_count:   total.count,
+            avg_duration_ms: total.avg.round(1),
+            error_count:     total.errors,
+            distribution:    distribution_json(distribution)
+          }
         end
       end
     end
