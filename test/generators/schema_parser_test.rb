@@ -5,30 +5,8 @@ module RailsPulse
   module Generators
     class SchemaParserTest < ActiveSupport::TestCase
       def setup
-        @schema_path = File.expand_path("../../lib/generators/rails_pulse/templates/db/rails_pulse_schema.rb", __dir__)
+        @schema_path = File.expand_path("../../db/rails_pulse_schema.rb", __dir__)
         @parser = SchemaParser.new(@schema_path)
-      end
-
-      # Table Name Extraction Tests
-
-      test "extracts table names from schema file" do
-        table_names = @parser.extract_table_names
-
-        assert_kind_of Array, table_names
-        assert_includes table_names, "rails_pulse_routes"
-        assert_includes table_names, "rails_pulse_queries"
-        assert_includes table_names, "rails_pulse_requests"
-        assert_includes table_names, "rails_pulse_operations"
-        assert_includes table_names, "rails_pulse_jobs"
-        assert_includes table_names, "rails_pulse_job_runs"
-        assert_includes table_names, "rails_pulse_summaries"
-      end
-
-      test "returns default table names when schema file missing" do
-        parser = SchemaParser.new("/nonexistent/path")
-        table_names = parser.extract_table_names
-
-        assert_equal BaseMethods::RAILS_PULSE_TABLES, table_names
       end
 
       # Schema Extraction Tests

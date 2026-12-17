@@ -4,8 +4,8 @@ module RailsPulse
   module Generators
     # Adds the tables Rails Pulse Cloud's sync needs to an existing Rails
     # Pulse install. Kept out of rails_pulse:install so an app that never
-    # uses Cloud never has them: like the main install, it copies a schema
-    # file (db/rails_pulse_cloud_schema.rb) and a migration that loads it.
+    # uses Cloud never has them: like the main install, it writes one
+    # migration that creates them.
     class InstallCloudGenerator < Rails::Generators::Base
       include Rails::Generators::Migration
       include BaseMethods
@@ -18,20 +18,14 @@ module RailsPulse
                    desc: "Database setup: 'single', 'separate', or 'detect' (default)"
 
       def check_rails_pulse_installed
-        return if File.exist?(File.join(root_path, "db/rails_pulse_schema.rb"))
+        return if rails_pulse_installed?
 
         say "Rails Pulse not detected. Run 'rails generate rails_pulse:install' first.", :red
         exit 1
       end
 
-      def copy_schema
-        copy_file "db/rails_pulse_cloud_schema.rb", "db/rails_pulse_cloud_schema.rb"
-      end
-
-      # The migration goes where Rails Pulse's own migrations run. On a
-      # separate database that is db/rails_pulse_migrate: the database
-      # already exists, so db:migrate:rails_pulse has to create the tables,
-      # and a fresh one built by db:prepare loads the schema file instead.
+      # The migration goes where Rails Pulse's own migrations run: on a
+      # separate database that is db/rails_pulse_migrate.
       def copy_migration
         migration_template(
           "migrations/install_rails_pulse_cloud_tables.rb",
@@ -66,13 +60,15 @@ module RailsPulse
           4. Check what will be sent: rails rails_pulse:cloud:preview
           5. Restart your Rails server and workers
 
-          The schema file db/rails_pulse_cloud_schema.rb is the source of truth for
-          these tables, and rails_pulse:upgrade keeps it current.
-
         MESSAGE
       end
 
       private
+
+      def rails_pulse_installed?
+        install_migration_exists?("db/migrate") || install_migration_exists?("db/rails_pulse_migrate") ||
+          legacy_table_script?
+      end
 
       def separate_database?
         return options[:database] == "separate" unless options[:database] == "detect"

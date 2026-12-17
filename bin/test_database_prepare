@@ -1,0 +1,443 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Install and db:prepare smoke test.
+#
+# Writes a small host app to a temporary directory, installs Rails Pulse with the
+# real generators and runs db:prepare the ways a host does: on databases that do
+# not exist (a new server, CI, a new checkout), on ones a failed run left empty,
+# and again on ones already prepared. Three apps are covered: a separate database
+# installed by this version, whose install migration lets Rails build everything;
+# a separate database installed before 0.5.1, first as it is (table scripts,
+# schema_dump: false and the rake hooks) and then after
+# rails generate rails_pulse:upgrade; and a single database. Exits 1 on the first
+# failure and drops what it created. The dummy app and its databases are not
+# touched.
+#
+#   DB=sqlite3 bin/test_database_prepare
+#   DB=postgresql bin/test_database_prepare   # POSTGRES_* env as for rake test
+#   DB=mysql2 bin/test_database_prepare       # MYSQL_* env as for rake test
+
+require "fileutils"
+require "open3"
+require "tmpdir"
+require_relative "../test/support/rails_pulse_console"
+
+ROOT = File.expand_path("..", __dir__)
+
+class DatabasePrepareTest
+  ENVIRONMENTS = %w[development test production].freeze
+  GEM_MIGRATIONS = Dir.glob(File.join(ROOT, "db/rails_pulse_migrate/*.rb")).sort.freeze
+
+  # What rails_pulse:install_cloud wrote before 0.5.1: a migration that loads the
+  # table script copied into the app beside it.
+  EARLIER_CLOUD_MIGRATION = <<~RUBY
+    class InstallRailsPulseCloudTables < ActiveRecord::Migration[7.2]
+      def up
+        return if table_exists?(:rails_pulse_cloud_installations) && table_exists?(:rails_pulse_cloud_batches)
+
+        load File.join(::Rails.root.to_s, "db/rails_pulse_cloud_schema.rb")
+        RailsPulse::CloudSchema.call(connection)
+      end
+    end
+  RUBY
+
+  def initialize
+    @db = ENV.fetch("DB", "sqlite3")
+    @db = "mysql2" if @db == "mysql"
+    @env = {
+      "BUNDLE_GEMFILE" => ENV.fetch("BUNDLE_GEMFILE", File.join(ROOT, "Gemfile")),
+      "DISABLE_DATABASE_ENVIRONMENT_CHECK" => "1",
+      "SECRET_KEY_BASE" => "smoke-test",
+      "DATABASE_URL" => nil,
+      "SKIP_TEST_DATABASE" => nil,
+      "RAILS_ENV" => nil,
+      "RACK_ENV" => nil
+    }
+    @failures = []
+    @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def run
+    puts
+    puts RailsPulseConsole.rule("RAILS PULSE", RailsPulseConsole.dim("install and db:prepare · #{@db}"))
+    puts
+
+    in_temporary_app(:separate) do
+      new_install_steps
+      earlier_install_steps
+    end
+    in_temporary_app(:single) { single_database_steps }
+  rescue StopIteration
+    # a step already reported the failure
+  ensure
+    finish
+  end
+
+  private
+
+  def in_temporary_app(layout)
+    Dir.mktmpdir("rails_pulse_prepare") do |dir|
+      @app = dir
+      @layout = layout
+      @cloud = false
+      yield
+    ensure
+      drop_databases if File.exist?(File.join(dir, "config/database.yml"))
+    end
+  end
+
+  def new_install_steps
+    step("New install: the generator writes the install migration and no table script") do
+      write_app(schema_dump_false: false)
+      rails "generate rails_pulse:install --database=separate"
+      connect_rails_pulse_models
+      expect_migration_files(1)
+      raise "a table script was copied into the app" if File.exist?(File.join(@app, "db/rails_pulse_schema.rb"))
+    end
+    step("New install: db:prepare builds missing development and test databases") do
+      expect_prepared("development", "test")
+      expect_rails_schema_dump
+    end
+    step("New install: rails generate rails_pulse:upgrade copies the migrations, which change nothing") do
+      before = pulse_schema("development")
+      rails "generate rails_pulse:upgrade --database=separate"
+      expect_migration_files(GEM_MIGRATIONS.size + 1)
+      rails "db:migrate"
+      raise "the copied migrations changed a current schema" unless pulse_schema("development") == before
+    end
+    step("New install: rails generate rails_pulse:install_cloud adds a migration that creates the Cloud tables") do
+      rails "generate rails_pulse:install_cloud"
+      expect_migration_files(GEM_MIGRATIONS.size + 2)
+      raise "a Cloud table script was copied into the app" if File.exist?(File.join(@app, "db/rails_pulse_cloud_schema.rb"))
+
+      rails "db:migrate"
+      @cloud = true
+    end
+    prepare_from_nothing_steps("New install")
+    step("New install: databases built from the migrations alone match ones built from Rails' dump") do
+      from_dump = pulse_schema("development")
+      drop_databases(dumps: true)
+      expect_prepared("development", "test")
+      raise "schemas differ" unless pulse_schema("development") == from_dump && pulse_schema("test") == from_dump
+    end
+  end
+
+  def earlier_install_steps
+    step("Earlier install: the rake hooks still build missing databases from the table script") do
+      drop_databases(dumps: true)
+      FileUtils.rm_rf(File.join(@app, "db/rails_pulse_migrate"))
+      write_database_yml(schema_dump_false: true)
+      %w[rails_pulse_schema.rb rails_pulse_cloud_schema.rb].each do |script|
+        FileUtils.cp(File.join(ROOT, "db", script), File.join(@app, "db", script))
+      end
+      FileUtils.mkdir_p(File.join(@app, "db/rails_pulse_migrate"))
+      FileUtils.cp(GEM_MIGRATIONS, File.join(@app, "db/rails_pulse_migrate"))
+      write "db/rails_pulse_migrate/20261006000001_install_rails_pulse_cloud_tables.rb", EARLIER_CLOUD_MIGRATION
+      expect_prepared("development", "test")
+      expect_prepared("production")
+    end
+    step("Earlier install: the hooks build databases that exist but are empty") do
+      drop_databases
+      rails "db:create"
+      expect_prepared("development", "test")
+      runner("development", "RailsPulse::Route.create!(path: '/kept', http_methods: [ 'GET' ].to_json)")
+    end
+    step("Earlier install: the upgrade adds an install migration that changes nothing") do
+      before = pulse_schema("development")
+      rails "generate rails_pulse:upgrade --database=separate"
+      expect_migration_files(GEM_MIGRATIONS.size + 2)
+      first = Dir.glob(File.join(@app, "db/rails_pulse_migrate/*.rb")).min
+      raise "#{File.basename(first)} sorts before the install migration" unless first.end_with?("_install_rails_pulse_tables.rb")
+      raise "the table script is still in the app" if File.exist?(File.join(@app, "db/rails_pulse_schema.rb"))
+      raise "the Cloud table script is still in the app" if File.exist?(File.join(@app, "db/rails_pulse_cloud_schema.rb"))
+      cloud_migration = File.read(File.join(@app, "db/rails_pulse_migrate/20261006000001_install_rails_pulse_cloud_tables.rb"))
+      raise "the Cloud install migration still loads the table script" if cloud_migration.include?("rails_pulse_cloud_schema.rb")
+
+      rails "db:migrate"
+      raise "the install migration changed an existing schema" unless pulse_schema("development") == before
+
+      expect_route_kept
+    end
+    step("Earlier install: a second upgrade adds nothing") do
+      rails "generate rails_pulse:upgrade --database=separate"
+      expect_migration_files(GEM_MIGRATIONS.size + 2)
+    end
+    step("Earlier install: rolling back the added install migration keeps the tables and their data") do
+      before = pulse_schema("development")
+      version = File.basename(Dir.glob(File.join(@app, "db/rails_pulse_migrate/*_install_rails_pulse_tables.rb")).first).to_i
+      out = rails_failing("db:migrate:down:rails_pulse VERSION=#{version}")
+      raise "the rollback did not say why it refused:\n#{out}" unless out.include?("already had the Rails Pulse tables")
+      raise "the rollback changed the schema" unless pulse_schema("development") == before
+
+      expect_route_kept
+      expect_prepared("development")
+    end
+    if rails_version >= Gem::Version.new("8.0")
+      # Rails 7.2 cannot prepare a new database while schema_dump is false.
+      step("Earlier install: db:prepare builds missing databases with schema_dump: false kept") do
+        drop_databases
+        expect_prepared("development", "test")
+      end
+    end
+    step("Earlier install: with schema_dump: false removed, Rails dumps the schema") do
+      write_database_yml(schema_dump_false: false)
+      rails "db:migrate"
+      expect_rails_schema_dump
+    end
+    prepare_from_nothing_steps("Earlier install")
+  end
+
+  def single_database_steps
+    step("Single database: the generator writes the install migration into db/migrate") do
+      write_app(schema_dump_false: false)
+      rails "generate rails_pulse:install"
+      expect_migration_files(2)
+      raise "a table script was copied into the app" if File.exist?(File.join(@app, "db/rails_pulse_schema.rb"))
+      raise "db/rails_pulse_migrate was created" if Dir.exist?(File.join(@app, "db/rails_pulse_migrate"))
+    end
+    step("Single database: db:prepare builds missing development and test databases") do
+      expect_prepared("development", "test")
+    end
+    step("Single database: the upgrade and install_cloud migrations run after the install migration") do
+      before = pulse_schema("development")
+      rails "generate rails_pulse:upgrade"
+      rails "db:migrate"
+      raise "the copied migrations changed a current schema" unless pulse_schema("development") == before
+
+      rails "generate rails_pulse:install_cloud"
+      expect_migration_files(GEM_MIGRATIONS.size + 3)
+      rails "db:migrate"
+      @cloud = true
+    end
+    prepare_from_nothing_steps("Single database")
+    step("Single database: databases built from the migrations alone match ones built from Rails' dump") do
+      from_dump = pulse_schema("development")
+      drop_databases(dumps: true)
+      expect_prepared("development", "test")
+      raise "schemas differ" unless pulse_schema("development") == from_dump && pulse_schema("test") == from_dump
+    end
+  end
+
+  def prepare_from_nothing_steps(label)
+    step("#{label}: db:prepare in development builds missing development and test databases") do
+      drop_databases
+      expect_prepared("development", "test")
+    end
+    step("#{label}: db:prepare in production builds a missing database") do
+      expect_prepared("production")
+    end
+    step("#{label}: db:prepare builds databases that exist but are empty") do
+      drop_databases
+      rails "db:create"
+      expect_prepared("development", "test")
+    end
+    step("#{label}: a second db:prepare and db:test:prepare keep development's data") do
+      runner("development", "RailsPulse::Route.create!(path: '/kept', http_methods: [ 'GET' ].to_json)")
+      expect_prepared("development", "test")
+      rails "db:test:prepare"
+      expect_route_kept
+    end
+  end
+
+  def expect_route_kept
+    count = runner("development", 'puts "routes=#{RailsPulse::Route.count}"')
+    raise "the route was lost:\n#{count}" unless count.include?("routes=1")
+  end
+
+  def expect_migration_files(count)
+    directory = @layout == :separate ? "db/rails_pulse_migrate" : "db/migrate"
+    found = Dir.glob(File.join(@app, directory, "*.rb")).size
+    raise "expected #{count} migration files, found #{found}" unless found == count
+  end
+
+  # The file at Rails' dump path for the Rails Pulse database is Rails' own dump.
+  def expect_rails_schema_dump
+    dump = File.read(File.join(@app, "db/rails_pulse_schema.rb"))
+    raise "db/rails_pulse_schema.rb is not a Rails schema dump" unless dump.include?("ActiveRecord::Schema") && !dump.include?("RailsPulse::Schema")
+  end
+
+  # Every Rails Pulse table's columns, indexes and foreign keys, to compare
+  # databases built different ways.
+  def pulse_schema(environment)
+    runner(environment, <<~'RUBY')[/^SCHEMA=.*$/]
+      connection = RailsPulse::ApplicationRecord.connection
+      tables = connection.tables.grep(/\Arails_pulse_/).sort.map do |table|
+        columns = connection.columns(table).map { |c| [ c.name, c.sql_type, c.null, c.default ] }.sort
+        indexes = connection.indexes(table).map { |i| [ i.name, i.columns, i.unique, i.where ] }.sort_by(&:first)
+        foreign_keys = connection.foreign_keys(table).map { |f| [ f.column, f.to_table ] }.sort
+        [ table, columns, indexes, foreign_keys ]
+      end
+      puts "SCHEMA=#{tables.inspect}"
+    RUBY
+  end
+
+  def rails_version
+    @rails_version ||= Gem::Version.new(runner("development", "puts Rails.version").lines.last.strip)
+  end
+
+  # db:prepare in the first environment, then each environment has the app's own
+  # table in the primary database and the Rails Pulse tables in theirs, neither in
+  # the other's when there are two databases, and every migration recorded.
+  def expect_prepared(*environments)
+    rails "db:prepare", environments.first
+    environments.each do |environment|
+      out = runner(environment, <<~'RUBY')
+        primary = ActiveRecord::Base.connection
+        pulse = RailsPulse::ApplicationRecord.connection
+        puts "widgets=#{primary.table_exists?(:widgets)}/#{pulse.table_exists?(:widgets)}"
+        puts "routes=#{primary.table_exists?(:rails_pulse_routes)}/#{pulse.table_exists?(:rails_pulse_routes)}"
+        puts "cloud=#{primary.table_exists?(:rails_pulse_cloud_batches)}/#{pulse.table_exists?(:rails_pulse_cloud_batches)}"
+        puts "schema=#{RailsPulse::SchemaCheck.missing.inspect}"
+        puts "pending=#{RailsPulse::ApplicationRecord.connection_pool.migration_context.open.pending_migrations.size}"
+      RUBY
+      elsewhere = @layout == :single
+      expected = [ "widgets=true/#{elsewhere}", "routes=#{elsewhere}/true", "schema={}", "pending=0" ]
+      expected << "cloud=#{elsewhere}/true" if @cloud
+      expected.each do |line|
+        raise "#{environment}: expected #{line}, got:\n#{out}" unless out.lines.map(&:chomp).include?(line)
+      end
+    end
+  end
+
+  def step(label)
+    yield
+    puts RailsPulseConsole.line(:ok, label)
+  rescue => e
+    @failures << label
+    puts RailsPulseConsole.line(:fail, label)
+    e.message.each_line { |line| puts "        #{RailsPulseConsole.paint(line.chomp, :red)}" }
+    raise StopIteration
+  end
+
+  def rails(args, environment = "development")
+    out, status = Open3.capture2e(@env.merge("RAILS_ENV" => environment), RbConfig.ruby, "bin/rails", *args.split, chdir: @app)
+    raise "bin/rails #{args} (#{environment}) failed:\n#{out}" unless status.success?
+
+    out
+  end
+
+  # For a command that must refuse: its output, or an error when it succeeds.
+  def rails_failing(args, environment = "development")
+    out, status = Open3.capture2e(@env.merge("RAILS_ENV" => environment), RbConfig.ruby, "bin/rails", *args.split, chdir: @app)
+    raise "bin/rails #{args} (#{environment}) succeeded:\n#{out}" if status.success?
+
+    out
+  end
+
+  def runner(environment, script)
+    File.write(File.join(@app, "step.rb"), script)
+    rails "runner step.rb", environment
+  end
+
+  # With dumps: true the schema files Rails wrote go too, so the next db:prepare
+  # has only the migrations to build from.
+  def drop_databases(dumps: false)
+    ENVIRONMENTS.each do |environment|
+      rails "db:drop", environment
+    end
+    FileUtils.rm_f(Dir.glob(File.join(@app, "db/*schema.rb"))) if dumps
+  end
+
+  def connect_rails_pulse_models
+    path = File.join(@app, "config/initializers/rails_pulse.rb")
+    File.write(path, File.read(path) + <<~RUBY)
+
+      RailsPulse.configure do |config|
+        config.connects_to = { database: { writing: :rails_pulse, reading: :rails_pulse } }
+      end
+    RUBY
+  end
+
+  def write_app(schema_dump_false:)
+    write "bin/rails", <<~RUBY
+      APP_PATH = File.expand_path("../config/application", __dir__)
+      require "bundler/setup"
+      require "rails/commands"
+    RUBY
+    write "Rakefile", <<~RUBY
+      require_relative "config/application"
+      Rails.application.load_tasks
+    RUBY
+    write "config/application.rb", <<~RUBY
+      require "rails/all"
+      require "rails_pulse"
+
+      class PrepareSmokeApp < Rails::Application
+        config.root = File.expand_path("..", __dir__)
+        config.load_defaults Rails::VERSION::STRING.to_f
+        config.eager_load = false
+        config.logger = Logger.new(File::NULL)
+      end
+    RUBY
+    write "config/environment.rb", <<~RUBY
+      require_relative "application"
+      Rails.application.initialize!
+    RUBY
+    write "config/routes.rb", <<~RUBY
+      Rails.application.routes.draw { mount RailsPulse::Engine => "/rails_pulse" }
+    RUBY
+    write "db/migrate/20250101000000_create_widgets.rb", <<~RUBY
+      class CreateWidgets < ActiveRecord::Migration[7.2]
+        def change
+          create_table(:widgets) { |t| t.string :name }
+        end
+      end
+    RUBY
+    FileUtils.mkdir_p(File.join(@app, "storage"))
+    write_database_yml(schema_dump_false: schema_dump_false)
+  end
+
+  def write_database_yml(schema_dump_false:)
+    return write("config/database.yml", single_database_yml) if @layout == :single
+
+    write "config/database.yml", ENVIRONMENTS.map { |environment|
+      <<~YAML
+        #{environment}:
+          primary:
+        #{connection_settings("#{environment}_primary")}
+          rails_pulse:
+        #{connection_settings("#{environment}_pulse")}
+            migrations_paths: db/rails_pulse_migrate#{"\n    schema_dump: false" if schema_dump_false}
+      YAML
+    }.join
+  end
+
+  def single_database_yml
+    ENVIRONMENTS.map { |environment| "#{environment}:\n#{connection_settings("#{environment}_primary").gsub(/^  /, "")}\n" }.join
+  end
+
+  def connection_settings(name)
+    settings = case @db
+    when "sqlite3"
+      { adapter: "sqlite3", database: "storage/#{name}.sqlite3" }
+    when "postgresql"
+      { adapter: "postgresql", database: "rp_prepare_smoke_#{name}",
+        host: ENV.fetch("POSTGRES_HOST", "localhost"), port: ENV.fetch("POSTGRES_PORT", "5432"),
+        username: ENV.fetch("POSTGRES_USERNAME", "postgres"), password: ENV.fetch("POSTGRES_PASSWORD", "") }
+    when "mysql2"
+      { adapter: "mysql2", database: "rp_prepare_smoke_#{name}", encoding: "utf8mb4",
+        host: ENV.fetch("MYSQL_HOST", "127.0.0.1"), port: ENV.fetch("MYSQL_PORT", "3306"),
+        username: ENV.fetch("MYSQL_USERNAME", "root"), password: ENV.fetch("MYSQL_PASSWORD", "") }
+    else
+      abort "Unknown DB #{@db}; one of sqlite3, postgresql, mysql2"
+    end
+    settings.map { |key, value| "    #{key}: #{value.to_s.inspect}" }.join("\n")
+  end
+
+  def write(relative, content)
+    path = File.join(@app, relative)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
+
+  def finish
+    puts
+    left, colour = @failures.empty? ? [ "PASS", :green ] : [ "FAIL", :red ]
+    puts RailsPulseConsole.rule(left, RailsPulseConsole.duration(Process.clock_gettime(Process::CLOCK_MONOTONIC) - @started), color: colour)
+    puts
+    exit(1) if @failures.any?
+  end
+end
+
+DatabasePrepareTest.new.run

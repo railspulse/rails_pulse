@@ -2,19 +2,18 @@
 
 ## Database Migrations
 
-Three paths, all kept in sync: `db/rails_pulse_schema.rb` (source of truth, fresh installs, never alters existing tables), its byte-identical copy at `lib/generators/rails_pulse/templates/db/rails_pulse_schema.rb`, and guarded incremental migrations in `db/rails_pulse_migrate/` for upgrades. Full procedure and reasons: `docs/migrations.md`, decision 0011.
+Two paths, kept in sync: `db/rails_pulse_schema.rb` (source of truth; the install generator writes its statements into the app's install migration; never alters existing tables) and guarded incremental migrations in `db/rails_pulse_migrate/` for upgrades. Rails owns the schema in the app from there: no table script is copied into it and the gem adds no hooks to `db:prepare`, except for separate-database apps installed before 0.5.1 that have not run the upgrade generator yet. Full procedure and reasons: `docs/migrations.md`, decision 0011.
 
 Checklist for a new column or table:
 
-1. `db/rails_pulse_schema.rb`
-2. `lib/generators/rails_pulse/templates/db/rails_pulse_schema.rb` (identical copy)
-3. `db/rails_pulse_migrate/TIMESTAMP_description.rb` with `column_exists?` / `table_exists?` guards; full words in the filename, no acronyms (`add_actual_query_to_operations`, not `..._sql_...`)
-4. New table: `RAILS_PULSE_TABLES` in `lib/generators/rails_pulse/base_methods.rb`
-5. New column: `SENTINEL_COLUMNS` in `lib/rails_pulse/schema_check.rb`
-6. `test/migrations/upgrade_migration_test.rb`: add to `MIGRATION_CLASSES`, assert the column exists after upgrading from v0.2.7, run `rake test_migrations`
-7. `test/dummy/db/migrate/` copy; `rake sync_test_schema` syncs the dummy schema
+1. `db/rails_pulse_schema.rb`, keeping its form: only `connection.` calls inside the lambda, since the body is lifted into a migration
+2. `db/rails_pulse_migrate/TIMESTAMP_description.rb` with `column_exists?` / `table_exists?` guards; full words in the filename, no acronyms (`add_actual_query_to_operations`, not `..._sql_...`)
+3. New table: `RAILS_PULSE_TABLES` in `lib/generators/rails_pulse/base_methods.rb`, and the `down` of `lib/generators/rails_pulse/templates/migrations/install_rails_pulse_tables.rb`
+4. New column: `SENTINEL_COLUMNS` in `lib/rails_pulse/schema_check.rb`
+5. `test/migrations/upgrade_migration_test.rb`: add to `MIGRATION_CLASSES`, assert the column exists after upgrading from v0.2.7, run `rake test_migrations`
+6. `test/dummy/db/migrate/` copy; `rake sync_test_schema` syncs the dummy schema
 
-Rails Pulse Cloud's tables live in their own `db/rails_pulse_cloud_schema.rb` (plus its template copy), installed by `rails generate rails_pulse:install_cloud`, and stay out of `RAILS_PULSE_TABLES` and `SENTINEL_COLUMNS`; a later change to one is a migration in `db/rails_pulse_migrate/` guarded on the table existing. See `docs/migrations.md`.
+Rails Pulse Cloud's tables live in their own `db/rails_pulse_cloud_schema.rb`, installed as one migration by `rails generate rails_pulse:install_cloud`, and stay out of `RAILS_PULSE_TABLES` and `SENTINEL_COLUMNS`; a later change to one is a migration in `db/rails_pulse_migrate/` guarded on the table existing. See `docs/migrations.md`.
 
 Never use model classes for data changes inside `up`; use `execute(<<~SQL)`. On separate-database SQLite hosts the model's pool cannot see DDL from the migration transaction and the migration rolls back.
 

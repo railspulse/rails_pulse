@@ -2,23 +2,18 @@ require "stringio"
 
 namespace :db do
   namespace :schema do
-    desc "Load Rails Pulse schema (for separate database setup only)"
+    desc "Load Rails Pulse's table script (separate databases installed before 0.5.1)"
     task load_rails_pulse: :environment do
       schema_file = Rails.root.join("db/rails_pulse_schema.rb")
 
       # Only load schema if using separate database setup
       if separate_database_setup?
-        if schema_file.exist?
+        if rails_pulse_install_migration?
+          puts "Rails Pulse tables come from the migrations in db/rails_pulse_migrate. Run: rails db:prepare"
+        elsif rails_pulse_table_script?
           # Asked before the load, because afterwards the table exists on every database.
           fresh_database = !rails_pulse_routes_table_exists?
-          load schema_file
-          puts "Rails Pulse schema loaded successfully"
-          # Present only when the app ran rails_pulse:install_cloud.
-          cloud_schema_file = Rails.root.join("db/rails_pulse_cloud_schema.rb")
-          if cloud_schema_file.exist?
-            load cloud_schema_file
-            puts "Rails Pulse Cloud schema loaded successfully"
-          end
+          load_rails_pulse_schema_files(schema_file)
           # The schema file builds a fresh database complete, so the copied migrations
           # are already done there and are recorded as applied. On an existing database
           # it only creates missing tables and never alters one, so the migrations stay
@@ -35,15 +30,30 @@ namespace :db do
         puts "Single database setup detected. Rails Pulse tables managed via regular migrations."
       end
     end
+
+    # No desc: a step of db:prepare, not a command to run by hand.
+    task load_rails_pulse_into_empty_databases: :environment do
+      load_schema_into_empty_rails_pulse_databases if rails_pulse_table_script_builds_database?
+    end
   end
 
-  # Hook into common database tasks only for separate database setup
-  task prepare: :environment do
-    Rake::Task["db:schema:load_rails_pulse"].invoke if separate_database_setup?
+  # Hook into common database tasks only for a separate database that has no
+  # install migration, where the table script is all that can build it. An app
+  # with the migration is left to Rails.
+  #
+  # db:prepare needs two steps. Rails' own action migrates every database and runs
+  # before any action added here, and db/rails_pulse_migrate cannot build an empty
+  # database: those migrations alter tables only the schema file creates. So empty
+  # databases are built in a prerequisite, which runs before all actions. The action
+  # below then covers an existing database, creating any table it is missing.
+  task prepare: [ :environment, "schema:load_rails_pulse_into_empty_databases" ] do
+    if rails_pulse_table_script_builds_database? && !@rails_pulse_database_built
+      Rake::Task["db:schema:load_rails_pulse"].invoke
+    end
   end
 
   task setup: :environment do
-    Rake::Task["db:schema:load_rails_pulse"].invoke if separate_database_setup?
+    Rake::Task["db:schema:load_rails_pulse"].invoke if rails_pulse_table_script_builds_database?
   end
 end
 
@@ -58,7 +68,7 @@ end
 # The task itself stays fully verbose when invoked directly (installs, upgrades,
 # and test/lib/tasks/rails_pulse_test.rb assert on that direct-invocation output).
 Rake::Task["db:test:prepare"].enhance do
-  if separate_database_setup?
+  if rails_pulse_table_script_builds_database?
     task_name = %w[db:schema:load_rails_pulse app:db:schema:load_rails_pulse]
       .find { |name| Rake::Task.task_defined?(name) }
     if task_name
@@ -82,6 +92,100 @@ def separate_database_setup?
   has_migration_files = migrate_dir.exist? && Dir.glob("#{migrate_dir}/*.rb").any?
   has_db_config = Rails.application.config.database_configuration.dig(Rails.env, "rails_pulse").present?
   has_migration_files || has_db_config
+end
+
+# Whether the app has the migration that creates Rails Pulse's tables in a
+# separate database.
+def rails_pulse_install_migration?
+  Dir.glob("#{Rails.root.join("db/rails_pulse_migrate")}/*_install_rails_pulse_tables.rb").any?
+end
+
+# Whether db/rails_pulse_schema.rb is Rails Pulse's table script. Rails writes a
+# separate database's schema dump to the same path, and loading that here would
+# create the tables in whichever database is connected.
+def rails_pulse_table_script?
+  schema_file = Rails.root.join("db/rails_pulse_schema.rb")
+  schema_file.exist? && schema_file.read.include?("RailsPulse::Schema")
+end
+
+def rails_pulse_table_script_builds_database?
+  separate_database_setup? && !rails_pulse_install_migration? && rails_pulse_table_script?
+end
+
+# Load the app's schema files on the current Rails Pulse connection.
+def load_rails_pulse_schema_files(schema_file)
+  load schema_file
+  puts "Rails Pulse schema loaded successfully"
+  # Present only when the app ran rails_pulse:install_cloud.
+  cloud_schema_file = Rails.root.join("db/rails_pulse_cloud_schema.rb")
+  if cloud_schema_file.exist?
+    load cloud_schema_file
+    puts "Rails Pulse Cloud schema loaded successfully"
+  end
+end
+
+# Build the Rails Pulse database from the schema file, and record its migrations as
+# applied, in every environment db:prepare is about to migrate where it is empty.
+# Creates a database that does not exist yet. Sets @rails_pulse_database_built when
+# the current environment's database was one of them.
+def load_schema_into_empty_rails_pulse_databases
+  schema_file = Rails.root.join("db/rails_pulse_schema.rb")
+  return unless schema_file.exist?
+
+  current_config = RailsPulse::ApplicationRecord.connection_db_config
+  # Without config.connects_to the models use the app's own database. Recording
+  # versions there would make Rails take it for initialized and skip its schema.
+  return if current_config.name == ActiveRecord::Base.connection_db_config.name
+
+  rails_pulse_environments_to_prepare.each do |environment|
+    db_config = ActiveRecord::Base.configurations.configs_for(env_name: environment, name: current_config.name)
+    next unless db_config
+
+    # Rails builds the database itself when it has a dump to load.
+    dump = ActiveRecord::Tasks::DatabaseTasks.schema_dump_path(db_config)
+    next if dump && File.exist?(dump)
+
+    with_rails_pulse_connected_to(db_config) do
+      next if rails_pulse_database_built?(db_config)
+
+      load_rails_pulse_schema_files(schema_file)
+      record_rails_pulse_migrations_applied
+      @rails_pulse_database_built = true if db_config == current_config
+    end
+  end
+end
+
+# The environments db:prepare covers: the current one, plus test when run in
+# development. Same conditions as DatabaseTasks#each_current_environment, which is private.
+def rails_pulse_environments_to_prepare
+  environment = ActiveRecord::Tasks::DatabaseTasks.env.to_s
+  with_test = environment == "development" && !ENV["SKIP_TEST_DATABASE"] && !ENV["DATABASE_URL"]
+  with_test ? [ environment, "test" ] : [ environment ]
+end
+
+# The schema files and the helpers here all go through RailsPulse::ApplicationRecord,
+# so reaching another environment's database means pointing that class at it.
+def with_rails_pulse_connected_to(db_config)
+  original_config = RailsPulse::ApplicationRecord.connection_db_config
+  RailsPulse::ApplicationRecord.establish_connection(db_config)
+  yield
+ensure
+  RailsPulse::ApplicationRecord.establish_connection(original_config)
+end
+
+# Whether the connected Rails Pulse database has its tables, creating the database
+# first when the server does not have it.
+def rails_pulse_database_built?(db_config)
+  rails_pulse_routes_table_exists?
+rescue ActiveRecord::NoDatabaseError
+  # DatabaseTasks.create leaves ActiveRecord::Base connected to the new database.
+  primary_config = ActiveRecord::Base.connection_db_config
+  begin
+    ActiveRecord::Tasks::DatabaseTasks.create(db_config)
+  ensure
+    ActiveRecord::Base.establish_connection(primary_config)
+  end
+  rails_pulse_routes_table_exists?
 end
 
 # Whether the Rails Pulse database already holds the routes table, which every

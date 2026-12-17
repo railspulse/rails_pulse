@@ -105,6 +105,51 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/Copy this version's migrations: rails generate rails_pulse:upgrade/, @output.string)
   end
 
+  test "a separate database without the install migration points at the upgrade generator" do
+    assume_clean_install
+    assume_separate_database
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).with("db/rails_pulse_migrate").returns(false)
+
+    assert_not report
+    assert_match(/no Rails Pulse install migration.*Run: rails generate rails_pulse:upgrade/, @output.string)
+  end
+
+  test "a separate database with the install migration needs nothing" do
+    assume_clean_install
+    assume_separate_database
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
+
+    assert report
+    assert_not_includes @output.string, "schema_dump"
+  end
+
+  test "a single database is not asked for a separate install migration" do
+    assume_clean_install
+    RailsPulse::Tasks::StatusReporter.any_instance.expects(:install_migration_in?).never
+
+    assert report
+  end
+
+  test "schema_dump false on a separate database is an action on Rails 7.2" do
+    assume_clean_install
+    assume_separate_database("schema_dump" => false)
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_not report
+    assert_match(/Action needed:.*Remove schema_dump: false.*On Rails 7\.2, db:prepare fails/m, @output.string)
+  end
+
+  test "schema_dump false on a separate database is a suggestion from Rails 8.0" do
+    assume_clean_install
+    assume_separate_database("schema_dump" => false)
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+
+    assert report
+    assert_match(/Suggestions:.*Remove schema_dump: false.*no longer needed/m, @output.string)
+  end
+
   test "an outstanding route backfill is reported" do
     assume_clean_install
     RailsPulse::Route.stubs(:needs_action_backfill?).returns(true)
@@ -479,6 +524,15 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
   # at Rails.root's expected place in every worker, its migrations live in
   # test/dummy/db/migrate, and fixtures may leave routes without actions.
   # Pin those so each test controls exactly one variable.
+  def assume_separate_database(settings = {})
+    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: :rails_pulse })
+    db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(
+      "test", "rails_pulse",
+      { "adapter" => "sqlite3", "database" => "pulse", "migrations_paths" => "db/rails_pulse_migrate" }.merge(settings)
+    )
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:pulse_database_config).returns(db_config)
+  end
+
   def assume_clean_install
     RailsPulse::Tasks::StatusReporter.any_instance.stubs(:gem_migrations_not_in_host).returns([])
     RailsPulse::Tasks::StatusReporter.any_instance.stubs(:pending_migrations).returns([])

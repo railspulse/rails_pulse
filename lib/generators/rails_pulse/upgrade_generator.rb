@@ -24,10 +24,13 @@ module RailsPulse
         when :single
           upgrade_installation(migration_dir: "db/migrate", migrate_command: "rails db:migrate")
         when :separate
-          warn_if_missing_schema_dump_false
+          adopt_install_migration
+          advise_removing_schema_dump_false
           upgrade_installation(migration_dir: "db/rails_pulse_migrate", migrate_command: "rails db:migrate:rails_pulse")
         when :schema_only
           offer_conversion_to_migrations
+        when :not_migrated
+          say "The Rails Pulse install migration has not been run. Run: rails db:migrate", :yellow
         when :not_installed
           say "Rails Pulse not detected. Run 'rails generate rails_pulse:install' first.", :red
           exit 1
@@ -44,12 +47,13 @@ module RailsPulse
         # uses the correct connection pool for separate-database setups.
         @is_separate_db = has_separate_database_config?
         tables_exist = rails_pulse_tables_exist?
-        schema_path = File.join(root_path, "db/rails_pulse_schema.rb")
 
-        # :schema_only only applies to single-database users who have the schema file
-        # but haven't run the install migration yet. Separate-database users legitimately
-        # have no Rails Pulse tables on the primary connection — that is not an error.
-        if !tables_exist && !@is_separate_db && File.exist?(schema_path)
+        # Both no-table states apply to single-database apps only: one has the
+        # install migration and has not run it, the other has just a table
+        # script from an earlier version and no migration to run.
+        if !tables_exist && !@is_separate_db && install_migration_exists?("db/migrate")
+          :not_migrated
+        elsif !tables_exist && !@is_separate_db && legacy_table_script?
           :schema_only
         elsif !tables_exist
           :not_installed
@@ -60,6 +64,10 @@ module RailsPulse
         end
       end
 
+      # Tables every version has created. An app upgrading from an old version
+      # lacks the newer ones until its migrations run, and is still installed.
+      INSTALLED_TABLES = %w[rails_pulse_routes rails_pulse_requests].freeze
+
       def rails_pulse_tables_exist?
         return false unless defined?(ActiveRecord::Base)
 
@@ -69,15 +77,9 @@ module RailsPulse
           ActiveRecord::Base.connection
         end
 
-        required_tables = get_rails_pulse_table_names
-        required_tables.all? { |table| connection.table_exists?(table) }
+        INSTALLED_TABLES.all? { |table| connection.table_exists?(table) }
       rescue
         false
-      end
-
-      def get_rails_pulse_table_names
-        schema_file = File.join(root_path, "db/rails_pulse_schema.rb")
-        SchemaParser.new(schema_file).extract_table_names
       end
 
       # Notices printed when a feature's migration is newly copied into the host app.
@@ -110,10 +112,7 @@ module RailsPulse
 
       # Shared upgrade logic for both single and separate database setups
       def upgrade_installation(migration_dir:, migrate_command:)
-        # Refresh the schema file so fresh databases (test, CI) built from
-        # db/rails_pulse_schema.rb include all current columns and tables.
-        copy_file "db/rails_pulse_schema.rb", "db/rails_pulse_schema.rb", force: true
-        refresh_cloud_schema
+        inline_install_migrations(migration_dir)
         sync_initializer
 
         gem_migrations = get_gem_migrations
@@ -140,12 +139,60 @@ module RailsPulse
         end
       end
 
-      # Only an app that ran rails_pulse:install_cloud has the Cloud schema
-      # file; it is refreshed like the main one, never added.
-      def refresh_cloud_schema
-        return unless File.exist?(File.join(root_path, "db/rails_pulse_cloud_schema.rb"))
+      SEPARATE_MIGRATION_DIR = "db/rails_pulse_migrate"
 
-        copy_file "db/rails_pulse_cloud_schema.rb", "db/rails_pulse_cloud_schema.rb", force: true
+      # A separate database installed by an earlier version has no install
+      # migration: a rake hook built it from a table script. Give it one, so
+      # Rails can build a new environment's database from the migrations or
+      # from its own schema dump. It sorts before every migration already
+      # there, because those alter the tables it creates, and it does nothing
+      # on a database that already has the tables. Its down refuses to run:
+      # the tables hold data from before the migration existed.
+      def adopt_install_migration
+        return if install_migration_exists?(SEPARATE_MIGRATION_DIR)
+
+        @tables_predate_migration = true
+
+        earliest = get_user_migrations(SEPARATE_MIGRATION_DIR).filter_map { |file| file[/\A\d+/]&.to_i }.min
+        if earliest
+          template "migrations/install_rails_pulse_tables.rb",
+                   File.join(SEPARATE_MIGRATION_DIR, "#{earliest - 1}_install_rails_pulse_tables.rb")
+        else
+          migration_template "migrations/install_rails_pulse_tables.rb",
+                             File.join(SEPARATE_MIGRATION_DIR, "install_rails_pulse_tables.rb")
+        end
+        @tables_predate_migration = false
+
+        say "\nAdded the Rails Pulse install migration. Rails now builds a new Rails Pulse", :blue
+        say "database itself; on a database that already has the tables it does nothing.", :blue
+      end
+
+      # Install migration => the table script it loaded when written before 0.5.1
+      # and the constant that script defines.
+      INSTALL_MIGRATIONS = {
+        "install_rails_pulse_tables" => [ "rails_pulse_schema.rb", "RailsPulse::Schema" ],
+        "install_rails_pulse_cloud_tables" => [ "rails_pulse_cloud_schema.rb", "RailsPulse::CloudSchema" ]
+      }.freeze
+
+      # Rewrites, under the same version, an install migration that loads a
+      # table script from the app's db/ folder, so it creates the tables itself,
+      # then removes the scripts. The scripts create tables through the models'
+      # connection while the migration holds a transaction on its own, which
+      # locks SQLite when the two are separate connections to one database. A
+      # database that has already run the migration is unaffected.
+      def inline_install_migrations(migration_dir)
+        INSTALL_MIGRATIONS.each do |name, (script, constant)|
+          Dir.glob(File.join(root_path, migration_dir, "*_#{name}.rb")).each do |path|
+            next unless File.read(path).include?(script)
+
+            template "migrations/#{name}.rb", path, force: true
+          end
+
+          script_path = File.join(root_path, "db", script)
+          # On a separate database Rails writes its schema dump to the main
+          # script's path; only a file that defines our constant is ours.
+          remove_file script_path if File.exist?(script_path) && File.read(script_path).include?(constant)
+        end
       end
 
       def announce_new_features(new_migrations)
@@ -303,16 +350,21 @@ module RailsPulse
         say "Review with git diff and keep or discard hunks.", :green
       end
 
-      def warn_if_missing_schema_dump_false
-        return unless separate_database_missing_schema_dump_false?
+      # With the setting gone Rails dumps this database's schema like any
+      # other and loads it into new environments. Rails 7.2 cannot prepare a
+      # new database at all while it is set.
+      def advise_removing_schema_dump_false
+        return unless separate_database_sets_schema_dump_false?
 
-        say "\nIMPORTANT: Add schema_dump: false to the rails_pulse entry in", :yellow
-        say "config/database.yml. Without it, Rails may dump or load", :yellow
-        say "db/rails_pulse_structure.sql and db:migrate can fail with", :yellow
-        say "\"relation already exists\". Delete that structure file if present.", :yellow
+        required = Rails.gem_version < Gem::Version.new("8.0")
+        say "\n#{required ? 'IMPORTANT: Remove' : 'You can now remove'} schema_dump: false from the rails_pulse entry in", :yellow
+        say "config/database.yml, then run rails db:migrate:rails_pulse and commit the", :yellow
+        say "schema file Rails writes (db/rails_pulse_schema.rb or", :yellow
+        say "db/rails_pulse_structure.sql).", :yellow
+        say "On Rails 7.2, db:prepare fails on a new database while the setting is there.", :yellow if required
       end
 
-      def separate_database_missing_schema_dump_false?
+      def separate_database_sets_schema_dump_false?
         config_path = File.join(root_path, "config/database.yml")
         return false unless File.exist?(config_path)
 
@@ -323,9 +375,7 @@ module RailsPulse
         pulse_entries = db_config.values.filter_map do |env|
           env["rails_pulse"] if env.is_a?(Hash)
         end
-        return false if pulse_entries.empty?
-
-        pulse_entries.any? { |entry| !entry.is_a?(Hash) || entry["schema_dump"] != false }
+        pulse_entries.any? { |entry| entry.is_a?(Hash) && entry["schema_dump"] == false }
       rescue
         false
       end
@@ -333,13 +383,11 @@ module RailsPulse
       def offer_conversion_to_migrations
         say <<~MESSAGE
 
-          Rails Pulse schema detected but no tables found.
+          Rails Pulse files detected but no tables found.
 
-          To convert to single database setup:
+          To create the tables in your main database:
           1. Run: rails generate rails_pulse:convert_to_migrations
           2. Run: rails db:migrate
-
-          The schema file db/rails_pulse_schema.rb will remain as your single source of truth.
 
         MESSAGE
       end
@@ -370,8 +418,7 @@ module RailsPulse
       end
 
       def get_expected_schema_from_file
-        schema_file = File.join(root_path, "db/rails_pulse_schema.rb")
-        SchemaParser.new(schema_file).extract_expected_schema
+        SchemaParser.new(gem_table_script_path("rails_pulse_schema.rb")).extract_expected_schema
       end
 
       def format_missing_columns_by_table(missing_columns)

@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `rails generate rails_pulse:install` now writes one migration that creates the tables, on a single or a separate database, and no longer copies `db/rails_pulse_schema.rb` into the app. Rails builds new environments from its own schema dump or the migrations, as it does for the app's tables, and a separate database no longer needs `schema_dump: false` (#483).
+- `rails generate rails_pulse:upgrade` moves existing apps to that layout: a separate database gains an install migration that does nothing on existing tables, install migrations that loaded a table script are rewritten to create the tables themselves, and the copied table scripts are removed. Afterwards remove `schema_dump: false` from the `rails_pulse` entry in `config/database.yml` (required on Rails 7.2) and commit the schema file Rails writes.
 - `route_thresholds`, `query_thresholds` and `job_thresholds` now default to `:auto`: each route, query and job is slow above its own usual P95 (from its baseline), very slow at twice that and critical at four times, so a report and an API call no longer share one line. Until a subject has three days and 100 samples of history it uses the old fixed defaults, and a threshold hash in the initializer still applies one set of lines to everything (#385).
 - Under `:auto` thresholds, Needs Attention, the dashboard health summary and `GET insights` warn when a route, query or job's P95 reaches twice its usual and call it critical at four times, and say how far past its usual it is, so a report that is always slow is not listed while an API call that doubled is (#385).
 - A `route_thresholds`, `query_thresholds` or `job_thresholds` hash with exactly the old template values is read as `:auto`, since it was never chosen. `rails generate rails_pulse:upgrade` comments such blocks out, and `rails rails_pulse:status` says which ones it found. To keep fixed lines, set any other values (#385).
@@ -44,10 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
+- `rails db:schema:load_rails_pulse` and Rails Pulse's hooks on `db:prepare`, `db:setup` and `db:test:prepare` now act only for separate-database apps that have not yet run `rails generate rails_pulse:upgrade`, and will be removed in 1.0.
 - `config.request_thresholds`: `route_thresholds` now judges individual requests too. A custom value still applies to requests while `route_thresholds` is a hash, logs a warning at boot, and will be removed in the next release (#385).
 
 ### Fixed
 
+- On a separate-database install, `db:prepare` no longer fails on a new server, CI or a fresh checkout once `rails generate rails_pulse:upgrade` has copied migrations (#483).
+- An app created with `rails new --minimal` no longer fails to boot in development with "undefined method 'minutes'".
 - `GET api/v1/queries` and `GET api/v1/routes` (and the CLI and MCP tools that use them) now read windowed counts, totals and rankings from summaries, so a 7-day query window no longer times out on large installs and the figures cover all traffic, not just the requests stored in full (#482). Windows widen to whole hours or days, reported in `meta.window`; `queries` with a `route` filter still counts stored requests only, and the MCP tool now says so.
 - Recording long SQL that contains non-ASCII text (an accented name in a literal or comment) no longer slows down quadratically with its length, and each distinct statement in a request is now normalized once instead of at least twice, so tracking query-heavy requests costs less (#497).
 - Deployment markers on the charts now show their time in the same zone as the rest of the dashboard, rather than the browser's (#403).

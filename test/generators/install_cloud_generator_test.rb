@@ -1,6 +1,7 @@
 require "test_helper"
 require "generators/rails_pulse/install_cloud_generator"
 require_relative "../support/generator_test_helpers"
+require "ripper"
 
 class InstallCloudGeneratorTest < Rails::Generators::TestCase
   include GeneratorTestHelpers
@@ -19,37 +20,22 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
 
   # Single Database Tests
 
-  test "copies the Cloud schema file" do
+  test "copies no Cloud table script" do
     run_generator
 
-    assert_file "db/rails_pulse_cloud_schema.rb" do |content|
-      assert_match(/RailsPulse::CloudSchema = lambda/, content)
-      assert_match(/create_table :rails_pulse_cloud_installations/, content)
-      assert_match(/create_table :rails_pulse_cloud_batches/, content)
-    end
+    assert_no_file "db/rails_pulse_cloud_schema.rb"
   end
 
-  test "the generator template is a byte-identical copy of db/rails_pulse_cloud_schema.rb" do
-    gem_root = File.expand_path("../..", __dir__)
-
-    assert_equal File.read(File.join(gem_root, "db/rails_pulse_cloud_schema.rb")),
-                 File.read(File.join(gem_root, "lib/generators/rails_pulse/templates/db/rails_pulse_cloud_schema.rb"))
-  end
-
-  test "the copied schema file is the gem's own" do
-    run_generator
-
-    assert_equal File.read(File.expand_path("../../db/rails_pulse_cloud_schema.rb", __dir__)),
-                 File.read(File.join(destination_root, "db/rails_pulse_cloud_schema.rb"))
-  end
-
-  test "single database setup gets a migration in db/migrate that loads the Cloud schema" do
+  test "single database setup gets a migration in db/migrate that creates the Cloud tables" do
     File.write(File.join(destination_root, "config/database.yml"), single_database_yml)
     output = run_generator
 
     assert_migration "db/migrate/install_rails_pulse_cloud_tables.rb" do |content|
       assert_match(/class InstallRailsPulseCloudTables/, content)
-      assert_match(/RailsPulse::CloudSchema.call/, content)
+      assert_match(/connection\.create_table :rails_pulse_cloud_installations/, content)
+      assert_match(/connection\.create_table :rails_pulse_cloud_batches/, content)
+      assert_no_match(/RailsPulse::CloudSchema/, content)
+      assert Ripper.sexp(content), "generated migration does not parse"
     end
     assert_match(/Run: rails db:migrate\n/, output)
   end
@@ -86,10 +72,26 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
 
   # Edge Cases
 
+  test "an install migration counts as a Rails Pulse install" do
+    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
+    FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
+    File.write(File.join(destination_root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+
+    run_generator [ "--database=separate" ]
+
+    assert_migration "db/rails_pulse_migrate/install_rails_pulse_cloud_tables.rb"
+  end
+
   test "refuses without a Rails Pulse install" do
     FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
 
     assert_raises(SystemExit) { capture(:stdout) { run_generator } }
-    assert_no_file "db/rails_pulse_cloud_schema.rb"
+    assert_no_directory "db/migrate"
+  end
+
+  test "Rails' own schema dump at db/rails_pulse_schema.rb is not a Rails Pulse install" do
+    File.write(File.join(destination_root, "db/rails_pulse_schema.rb"), "ActiveRecord::Schema[8.1].define(version: 1) do\nend\n")
+
+    assert_raises(SystemExit) { capture(:stdout) { run_generator } }
   end
 end
