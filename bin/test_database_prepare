@@ -159,6 +159,20 @@ class DatabasePrepareTest
 
       expect_route_kept
     end
+    step("Earlier install: a second upgrade adds nothing") do
+      rails "generate rails_pulse:upgrade --database=separate"
+      expect_migration_files(GEM_MIGRATIONS.size + 2)
+    end
+    step("Earlier install: rolling back the added install migration keeps the tables and their data") do
+      before = pulse_schema("development")
+      version = File.basename(Dir.glob(File.join(@app, "db/rails_pulse_migrate/*_install_rails_pulse_tables.rb")).first).to_i
+      out = rails_failing("db:migrate:down:rails_pulse VERSION=#{version}")
+      raise "the rollback did not say why it refused:\n#{out}" unless out.include?("already had the Rails Pulse tables")
+      raise "the rollback changed the schema" unless pulse_schema("development") == before
+
+      expect_route_kept
+      expect_prepared("development")
+    end
     if rails_version >= Gem::Version.new("8.0")
       # Rails 7.2 cannot prepare a new database while schema_dump is false.
       step("Earlier install: db:prepare builds missing databases with schema_dump: false kept") do
@@ -299,6 +313,14 @@ class DatabasePrepareTest
   def rails(args, environment = "development")
     out, status = Open3.capture2e(@env.merge("RAILS_ENV" => environment), RbConfig.ruby, "bin/rails", *args.split, chdir: @app)
     raise "bin/rails #{args} (#{environment}) failed:\n#{out}" unless status.success?
+
+    out
+  end
+
+  # For a command that must refuse: its output, or an error when it succeeds.
+  def rails_failing(args, environment = "development")
+    out, status = Open3.capture2e(@env.merge("RAILS_ENV" => environment), RbConfig.ruby, "bin/rails", *args.split, chdir: @app)
+    raise "bin/rails #{args} (#{environment}) succeeded:\n#{out}" if status.success?
 
     out
   end

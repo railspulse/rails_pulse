@@ -146,9 +146,12 @@ module RailsPulse
       # Rails can build a new environment's database from the migrations or
       # from its own schema dump. It sorts before every migration already
       # there, because those alter the tables it creates, and it does nothing
-      # on a database that already has the tables.
+      # on a database that already has the tables. Its down refuses to run:
+      # the tables hold data from before the migration existed.
       def adopt_install_migration
         return if install_migration_exists?(SEPARATE_MIGRATION_DIR)
+
+        @tables_predate_migration = true
 
         earliest = get_user_migrations(SEPARATE_MIGRATION_DIR).filter_map { |file| file[/\A\d+/]&.to_i }.min
         if earliest
@@ -158,6 +161,7 @@ module RailsPulse
           migration_template "migrations/install_rails_pulse_tables.rb",
                              File.join(SEPARATE_MIGRATION_DIR, "install_rails_pulse_tables.rb")
         end
+        @tables_predate_migration = false
 
         say "\nAdded the Rails Pulse install migration. Rails now builds a new Rails Pulse", :blue
         say "database itself; on a database that already has the tables it does nothing.", :blue

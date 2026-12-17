@@ -415,6 +415,50 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     assert_match(/Added the Rails Pulse install migration/, output)
   end
 
+  test "the install migration added to an existing separate database refuses to roll back" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+
+    mock_tables_exist do
+      run_generator([], { database: "separate" })
+    end
+
+    assert_migration "db/rails_pulse_migrate/install_rails_pulse_tables.rb" do |content|
+      assert_match(/raise ActiveRecord::IrreversibleMigration/, content)
+      assert_no_match(/drop_table/, content)
+      assert Ripper.sexp(content), "generated migration does not parse"
+    end
+  end
+
+  test "an install migration rewritten in place still drops its tables on rollback" do
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20250101000000_install_rails_pulse_tables.rb"),
+               "load Rails.root.join('db/rails_pulse_schema.rb')\n")
+
+    mock_tables_exist do
+      run_generator
+    end
+
+    assert_file "db/migrate/20250101000000_install_rails_pulse_tables.rb" do |content|
+      assert_match(/drop_table :rails_pulse_routes, if_exists: true/, content)
+      assert_no_match(/IrreversibleMigration/, content)
+    end
+  end
+
+  test "running the separate database upgrade twice adds one install migration and no second copies" do
+    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+    create_gem_migration("add_new_feature", "20251019000000")
+
+    2.times do
+      mock_tables_exist do
+        run_generator([], { database: "separate" })
+      end
+    end
+
+    %w[install_rails_pulse_tables add_new_feature].each do |name|
+      assert_equal 1, Dir.glob(File.join(destination_root, "db/rails_pulse_migrate/*_#{name}.rb")).size, name
+    end
+  end
+
   test "separate database upgrade with no migrations yet puts the install migration ahead of the copies" do
     File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
     create_gem_migration("add_new_feature", "20251019000000")
