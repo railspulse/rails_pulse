@@ -1,4 +1,7 @@
 # Generated from Rails Pulse schema - automatically loads current schema definition
+<% Array(@included_migrations).each do |filename| -%>
+# rails_pulse:includes <%= filename %>
+<% end -%>
 class InstallRailsPulseTables < ActiveRecord::Migration[<%= Rails::VERSION::MAJOR %>.<%= Rails::VERSION::MINOR %>]
   def up
     # Check if Rails Pulse is already installed
