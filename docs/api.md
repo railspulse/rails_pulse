@@ -68,9 +68,12 @@ header.
   `search`), `deployments` takes `revision` (the full revision or the start of one), and
   `requests` takes `path_prefix`, matched against the start of the route path with a trailing
   `*` dropped, so Cloud's `/wp-admin/*` can be passed as it is and `/*` or `*` match every
-  path. A request no route matched is stored under its raw path, so `path_prefix` with
-  `status=404` lists the paths behind an unmatched-traffic spike; each request carries its
-  `path`. Job names already had an exact lookup in `job`.
+  path. Job names already had an exact lookup in `job`.
+- For matched requests, `path` uses the Rails route pattern, including named parameters
+  and globs such as `/teams/:team_id/members/:id` and `/files/*path`. Explicit format
+  extensions are kept (`/files/*path.json`). Older rows may still contain literal values.
+  For unmatched traffic, use `path_prefix` with `status=404`. Numeric IDs, UUIDs and
+  SHA-like segments in those paths are grouped under placeholders.
 - A controller action is recorded the way the router names it, `api/v1/clients#search`. Every
   filter that matches one — `route` on `queries` and `requests`, `search` and
   `controller_action` on `routes` — also accepts the Ruby class name,
