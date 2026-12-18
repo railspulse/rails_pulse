@@ -477,6 +477,21 @@ module RailsPulse
       end
     end
 
+    test "operation_label_filter defaults to nil and accepts a callable" do
+      assert_nil Configuration.new.operation_label_filter
+      config = build_config { self.operation_label_filter = ->(type, _label) { type } }
+
+      assert_respond_to config.operation_label_filter, :call
+    end
+
+    test "validate_configuration! rejects a non-callable operation_label_filter" do
+      config = Configuration.new
+      config.operation_label_filter = "hidden"
+
+      error = assert_raises(ArgumentError) { config.validate_configuration! }
+      assert_match "operation_label_filter", error.message
+    end
+
     test "exception_message_filter defaults to nil" do
       assert_nil Configuration.new.exception_message_filter
     end

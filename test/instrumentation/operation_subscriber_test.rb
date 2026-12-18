@@ -278,6 +278,99 @@ class OperationSubscriberTest < ActiveSupport::TestCase
     assert_equal "user/123/profile", operation[:label]
   end
 
+  # Operation Label Filter Tests
+
+  test "filters HTTP and cache labels before buffering request operations" do
+    with_label_filter(->(type, label) { "#{type}: #{label.split("?").first}" }) do
+      publish_event("request.net_http", { method: "GET", uri: "https://example.org/items?ref=demo" })
+      publish_event("cache_read.active_support", { key: "items?ref=demo", hit: true })
+      publish_event("cache_write.active_support", { key: "items?ref=demo" })
+    end
+
+    http, read, write = RailsPulse::Current.rails_pulse_operations
+
+    assert_equal "http: GET https://example.org/items", http[:label]
+    assert_equal "cache_read: items", read[:label]
+    assert_equal "cache_write: items", write[:label]
+    assert read[:cache_hit]
+    assert_equal @request.id, read[:request_id]
+    assert_in_delta 5, read[:duration], 0.001
+    assert_predicate http[:codebase_location], :present?
+  end
+
+  test "filters storage labels in job timelines" do
+    job_run = rails_pulse_job_runs(:mailer_run_success)
+    RailsPulse::Current.rails_pulse_request_id = nil
+    RailsPulse::Current.rails_pulse_job_run_id = job_run.id
+
+    with_label_filter(->(type, _label) { type }) do
+      publish_event("service_upload.active_storage", { key: "file-demo" })
+    end
+
+    operation = RailsPulse::Current.rails_pulse_operations.last
+
+    assert_equal "storage", operation[:label]
+    assert_equal job_run.id, operation[:job_run_id]
+  end
+
+  test "leaves SQL and render operations outside the label filter" do
+    with_label_filter(->(_type, _label) { "hidden" }) do
+      publish_event("sql.active_record", { sql: "SELECT 1" })
+      publish_event("render_template.action_view", { identifier: "items/index.html.erb" })
+    end
+
+    sql, template = RailsPulse::Current.rails_pulse_operations
+
+    assert_equal "SELECT 1", sql[:actual_sql]
+    assert_nil sql[:label]
+    assert_equal "items/index.html.erb", template[:label]
+  end
+
+  test "isolates the filter from other subscribers and does not record its own cache reads" do
+    key = +"customer:demo"
+    filter = lambda do |_type, label|
+      publish_event("cache_read.active_support", { key: "settings" }) if label == key
+      label.replace("hidden")
+    end
+
+    with_label_filter(filter) do
+      publish_event("cache_write.active_support", { key: key })
+    end
+
+    assert_equal "customer:demo", key
+    assert_equal [ "hidden" ], RailsPulse::Current.rails_pulse_operations.pluck(:label)
+    assert_not RailsPulse::Current.skip_recording_rails_pulse_activity
+  end
+
+  test "redacts invalid filter results without discarding the operation" do
+    [ nil, "", " ", 42 ].each do |result|
+      with_label_filter(->(_type, _label) { result }) do
+        publish_event("cache_read.active_support", { key: "customer:demo" })
+      end
+    end
+
+    assert_equal [ "[FILTERED]" ] * 4, RailsPulse::Current.rails_pulse_operations.pluck(:label)
+  end
+
+  test "a failing filter keeps the timing without exposing the label in the operation or log" do
+    original = RailsPulse.configuration.logger
+    log = StringIO.new
+    RailsPulse.configuration.logger = Logger.new(log)
+
+    with_label_filter(->(_type, label) { raise label }) do
+      publish_event("cache_read.active_support", { key: "customer:demo" })
+    end
+
+    operation = RailsPulse::Current.rails_pulse_operations.first
+
+    assert_equal "[FILTERED]", operation[:label]
+    assert_in_delta 5, operation[:duration], 0.001
+    assert_includes log.string, "operation_label_filter"
+    assert_not_includes log.string, "customer:demo"
+  ensure
+    RailsPulse.configuration.logger = original
+  end
+
   test "should capture operations with proper metadata" do
     payload = {
       sql: "SELECT * FROM users WHERE id = ?",
@@ -576,6 +669,14 @@ class OperationSubscriberTest < ActiveSupport::TestCase
     RailsPulse.configuration.capture_actual_sql = original
   end
   private
+
+  def with_label_filter(filter)
+    original = RailsPulse.configuration.operation_label_filter
+    RailsPulse.configuration.operation_label_filter = filter
+    yield
+  ensure
+    RailsPulse.configuration.operation_label_filter = original
+  end
 
   # Deliver an event with a fixed 5 ms duration. Instrumenting a block around
   # sleep made every test wait on the clock and only proved the duration was

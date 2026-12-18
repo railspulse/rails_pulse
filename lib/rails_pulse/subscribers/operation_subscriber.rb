@@ -84,6 +84,21 @@ module RailsPulse
           @source_location_cache[cache_key] = result
         end
 
+        def filtered_label(operation_type, label)
+          filter = RailsPulse.configuration.operation_label_filter
+          return label if filter.nil?
+
+          # A filter may itself read the cache. Do not instrument its own work.
+          result = RailsPulse::Current.set(skip_recording_rails_pulse_activity: true) do
+            filter.call(operation_type.dup, label.dup)
+          end
+          result.is_a?(String) && result.present? ? result : "[FILTERED]"
+        rescue => e
+          # The exception message may contain the original label.
+          RailsPulse.logger.warn("[RailsPulse] operation_label_filter raised #{e.class}, label redacted")
+          "[FILTERED]"
+        end
+
         def capture_operation(event_name, start, finish, payload, operation_type, label_key = nil, extra: {})
           return unless RailsPulse.configuration.enabled
           return if RailsPulse::Current.skip_recording_rails_pulse_activity
@@ -108,7 +123,7 @@ module RailsPulse
           when :template then relative_path(payload[:identifier] || payload[:template]) || event_name
           when :partial then relative_path(payload[:identifier] || payload[:partial]) || event_name
           when :controller then "#{payload[:controller]}##{payload[:action]}"
-          when :cache then payload[:key]
+          when :cache then filtered_label(operation_type, payload[:key])
           else payload[label_key] || event_name
           end
 
@@ -148,6 +163,8 @@ module RailsPulse
           request_id = RailsPulse::Current.rails_pulse_request_id
           job_run_id = RailsPulse::Current.rails_pulse_job_run_id
           return unless request_id || job_run_id
+
+          label = filtered_label(operation_type, label) if operation_type == "http" || operation_type == "storage"
 
           operation_data = {
             request_id: request_id,
