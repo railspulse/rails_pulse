@@ -188,6 +188,13 @@ RailsPulse.configure do |config|
   #   critical: 100
   # }
 
+  # Replace labels before buffering HTTP requests, cache reads and writes,
+  # and storage uploads on request and job timelines. Both arguments are
+  # strings. Return a nonblank string. If the callback raises or returns
+  # anything else, Rails Pulse keeps the timing with the label "[FILTERED]".
+  # Default: nil (keep the original labels). To omit URLs and keys:
+  # config.operation_label_filter = ->(type, _label) { type } # "http", "cache_read", "cache_write", "storage"
+
   # Capture the raw (unparameterized) SQL for each operation.
   # WARNING: mysql2 defaults to prepared_statements: false, so every literal
   # value (emails, passwords, tokens) is inlined and stored in plaintext.
