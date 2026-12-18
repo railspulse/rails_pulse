@@ -92,7 +92,7 @@ module RailsPulse
         sampled = RailsPulse.configuration.sampled_detail?
         base = {
           method: req.request_method,
-          path: RailsPulse::RoutePathNormalizer.normalize(req.path, path_params),
+          path: RailsPulse::RoutePathNormalizer.for_request(req, path_params),
           duration: duration,
           status: status,
           controller_action: controller_action,
