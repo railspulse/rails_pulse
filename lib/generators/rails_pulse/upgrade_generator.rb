@@ -116,17 +116,14 @@ module RailsPulse
         refresh_cloud_schema
         sync_initializer
 
-        gem_migrations = get_gem_migrations
-        # Compare by name, ignoring timestamps: copies made by this generator
-        # carry a fresh timestamp, while copies made by older versions kept the
-        # gem's original one.
-        existing_names = get_user_migrations(migration_dir).map { |file| name_without_timestamp(file) }
-        new_migrations = gem_migrations.reject { |file| existing_names.include?(name_without_timestamp(file)) }
+        new_migrations = RailsPulse::Installers::MigrationFiles.missing(
+          gem_dir: gem_migrations_path, host_dirs: [ File.join(root_path, migration_dir) ]
+        )
 
         if new_migrations.any?
           say "Found #{new_migrations.size} new migration(s) to copy:", :blue
           new_migrations.each do |migration|
-            say "  - #{name_without_timestamp(migration)}", :blue
+            say "  - #{RailsPulse::Installers::MigrationFiles.without_timestamp(migration)}", :blue
             copy_gem_migration_to(migration, migration_dir)
           end
 
@@ -385,22 +382,6 @@ module RailsPulse
         missing_by_table
       end
 
-      def get_gem_migrations
-        path = gem_migrations_path
-        return [] unless File.directory?(path)
-
-        # Sorted by the gem's timestamps so copies keep their relative order.
-        Dir.glob("#{path}/*.rb").map { |f| File.basename(f) }.sort
-      end
-
-      def get_user_migrations(directory)
-        full_directory = File.join(root_path, directory)
-
-        return [] unless File.directory?(full_directory)
-
-        Dir.glob("#{full_directory}/*.rb").map { |f| File.basename(f) }
-      end
-
       # The copy gets a fresh timestamp instead of the gem file's own: the gem
       # timestamps only order the migrations relative to each other and predate
       # the host's install migration, so keeping them puts these before an
@@ -410,11 +391,7 @@ module RailsPulse
       def copy_gem_migration_to(migration_name, destination)
         source_file = File.join(gem_migrations_path, migration_name)
 
-        migration_template source_file, File.join(destination, name_without_timestamp(migration_name))
-      end
-
-      def name_without_timestamp(migration_filename)
-        migration_filename.sub(/\A\d+_/, "")
+        migration_template source_file, File.join(destination, RailsPulse::Installers::MigrationFiles.without_timestamp(migration_name))
       end
     end
   end

@@ -14,6 +14,10 @@ module RailsPulse
                    desc: "Database setup: 'single' (default) or 'separate'"
 
       def copy_schema
+        # A pre-existing schema may predate this gem's incremental migrations.
+        unless separate_database? || File.exist?(File.join(root_path, "db/rails_pulse_schema.rb"))
+          @included_migrations = Dir.glob("*.rb", base: gem_migrations_path)
+        end
         copy_file "db/rails_pulse_schema.rb", "db/rails_pulse_schema.rb"
       end
 
