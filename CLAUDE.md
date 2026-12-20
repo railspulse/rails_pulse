@@ -15,6 +15,8 @@ Checklist for a new column or table:
 
 Rails Pulse Cloud's tables live in their own `db/rails_pulse_cloud_schema.rb`, installed as one migration by `rails generate rails_pulse:install_cloud`, and stay out of `RAILS_PULSE_TABLES` and `SENTINEL_COLUMNS`; a later change to one is a migration in `db/rails_pulse_migrate/` guarded on the table existing. See `docs/migrations.md`.
 
+Which database Rails Pulse uses, and the commands that migrate it, come from `RailsPulse::Installers::DatabaseSetup` only; never parse `config/database.yml` or hard-code `db:migrate:rails_pulse`. A change to a generator, a rake task or a migration is not done until `bin/test_database_prepare` and `bin/test_upgrade_from_releases` pass: they install into real temporary apps, the second from released versions of the gem.
+
 Never use model classes for data changes inside `up`; use `execute(<<~SQL)`. On separate-database SQLite hosts the model's pool cannot see DDL from the migration transaction and the migration rolls back.
 
 ## Running Tests

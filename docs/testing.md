@@ -16,6 +16,7 @@ npm run test:js                      # Vitest + JSDOM for Stimulus controllers
 bin/test_generators                  # install + upgrade generators against a scratch app
 bin/test_separate_database_upgrade   # upgrade from a schema baseline with config.connects_to; BASELINE=V027 for the oldest
 bin/test_database_prepare            # install generators and db:prepare on new, empty and prepared databases, in a temporary app
+bin/test_upgrade_from_releases       # install real released versions, upgrade to this checkout, check data and schema; VERSIONS, LAYOUTS
 ```
 
 Never run a bare `rails test` over the repo: it includes `test/migrations/`, whose non-transactional upgrade test rebuilds the database from a v0.2.7 snapshot mid-suite and breaks every fixture-dependent test after it.
