@@ -195,6 +195,9 @@ jobs:
     - name: Install into a temporary app and prepare new, empty and existing databases
       run: bin/test_database_prepare
 
+    - name: Upgrade apps installed with released versions
+      run: bin/test_upgrade_from_releases
+
   system:
     runs-on: ubuntu-latest
 
