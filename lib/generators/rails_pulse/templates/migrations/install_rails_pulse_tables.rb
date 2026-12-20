@@ -1,5 +1,13 @@
 # Creates every Rails Pulse table that does not exist yet. Later schema changes
 # arrive as their own migrations from `rails generate rails_pulse:upgrade`.
+<% if @included_migrations.present? -%>
+#
+# The tables below already include the changes these earlier migrations made,
+# so the upgrade generator does not copy them. Keep the list as it is.
+<% @included_migrations.each do |name| -%>
+# rails_pulse:includes <%= name %>
+<% end -%>
+<% end -%>
 class InstallRailsPulseTables < ActiveRecord::Migration[<%= Rails::VERSION::MAJOR %>.<%= Rails::VERSION::MINOR %>]
   def up
 <%= table_definitions("rails_pulse_schema.rb", "RailsPulse::Schema") %>

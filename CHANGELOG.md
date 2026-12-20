@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Straight after a new install, `rails rails_pulse:status` no longer asks for the gem's earlier migrations to be copied and `rails generate rails_pulse:upgrade` no longer copies them; only migrations shipped after the install are reported (#522).
 - On a separate-database install, `db:prepare` no longer fails on a new server, CI or a fresh checkout once `rails generate rails_pulse:upgrade` has copied migrations (#483).
 - An app created with `rails new --minimal` no longer fails to boot in development with "undefined method 'minutes'".
 - `GET api/v1/queries` and `GET api/v1/routes` (and the CLI and MCP tools that use them) now read windowed counts, totals and rankings from summaries, so a 7-day query window no longer times out on large installs and the figures cover all traffic, not just the requests stored in full (#482). Windows widen to whole hours or days, reported in `meta.window`; `queries` with a `route` filter still counts stored requests only, and the MCP tool now says so.

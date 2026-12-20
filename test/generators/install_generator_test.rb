@@ -60,6 +60,42 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "the install migration lists the incremental migrations its tables already include" do
+    run_generator
+    gem_dir = RailsPulse::Engine.root.join("db/rails_pulse_migrate")
+
+    assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
+      RailsPulse::Installers::MigrationFiles.names(gem_dir).each do |name|
+        assert_includes content, "# rails_pulse:includes #{name}\n"
+      end
+      assert Ripper.sexp(content), "generated migration does not parse"
+    end
+    assert_empty RailsPulse::Installers::MigrationFiles.missing(
+      gem_dir: gem_dir, host_dirs: [ File.join(destination_root, "db/migrate") ]
+    )
+  end
+
+  test "a migration shipped after the install is still reported" do
+    run_generator
+    FileUtils.mkdir_p(gem_migrations_path)
+    FileUtils.cp(Dir.glob(RailsPulse::Engine.root.join("db/rails_pulse_migrate/*.rb")), gem_migrations_path)
+    # Older than every file the install listed
+    later = create_gem_migration("backfill_data", "20240101000000")
+
+    assert_equal [ later ], RailsPulse::Installers::MigrationFiles.missing(
+      gem_dir: gem_migrations_path, host_dirs: [ File.join(destination_root, "db/migrate") ]
+    )
+  end
+
+  test "separate database install lists the included migrations too" do
+    run_generator [ "--database=separate" ]
+
+    assert_empty RailsPulse::Installers::MigrationFiles.missing(
+      gem_dir: RailsPulse::Engine.root.join("db/rails_pulse_migrate"),
+      host_dirs: [ File.join(destination_root, "db/rails_pulse_migrate") ]
+    )
+  end
+
   # Note: Output message tests are difficult to capture in generator tests
   # The generator displays messages correctly but they're not easily testable
   # test "single database install displays correct post-install message" do

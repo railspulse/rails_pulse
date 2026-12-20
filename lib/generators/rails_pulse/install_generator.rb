@@ -1,4 +1,5 @@
 require_relative "base_methods"
+require_relative "../../rails_pulse/installers/migration_files"
 
 module RailsPulse
   module Generators
@@ -21,6 +22,10 @@ module RailsPulse
       # migrations run, so Rails builds every environment from it.
       def create_install_migration
         say "Setting up #{separate_database? ? 'separate' : 'single'} database configuration...", :green
+
+        # The tables are created as this version defines them, so every
+        # incremental migration shipped so far is already applied.
+        @included_migrations = RailsPulse::Installers::MigrationFiles.names(gem_migrations_path)
 
         migration_template(
           "migrations/install_rails_pulse_tables.rb",

@@ -99,13 +99,7 @@ class DatabasePrepareTest
       expect_prepared("development", "test")
       expect_rails_schema_dump
     end
-    step("New install: rails generate rails_pulse:upgrade copies the migrations, which change nothing") do
-      before = pulse_schema("development")
-      rails "generate rails_pulse:upgrade --database=separate"
-      expect_migration_files(GEM_MIGRATIONS.size + 1)
-      rails "db:migrate"
-      raise "the copied migrations changed a current schema" unless pulse_schema("development") == before
-    end
+    first_run_steps("New install", "--database=separate")
     step("New install: rails generate rails_pulse:install_cloud adds a migration that creates the Cloud tables") do
       rails "generate rails_pulse:install_cloud"
       expect_migration_files(GEM_MIGRATIONS.size + 2)
@@ -199,12 +193,8 @@ class DatabasePrepareTest
     step("Single database: db:prepare builds missing development and test databases") do
       expect_prepared("development", "test")
     end
-    step("Single database: the upgrade and install_cloud migrations run after the install migration") do
-      before = pulse_schema("development")
-      rails "generate rails_pulse:upgrade"
-      rails "db:migrate"
-      raise "the copied migrations changed a current schema" unless pulse_schema("development") == before
-
+    first_run_steps("Single database", "")
+    step("Single database: the install_cloud migration runs after the others") do
       rails "generate rails_pulse:install_cloud"
       expect_migration_files(GEM_MIGRATIONS.size + 3)
       rails "db:migrate"
@@ -217,6 +207,40 @@ class DatabasePrepareTest
       expect_prepared("development", "test")
       raise "schemas differ" unless pulse_schema("development") == from_dump && pulse_schema("test") == from_dump
     end
+  end
+
+  # What a user sees straight after installing: nothing left to do. Then, with
+  # the install migration's list of included migrations taken out, the upgrade
+  # copies every one of them and they change nothing, which is what makes the
+  # list true.
+  def first_run_steps(label, database_option)
+    step("#{label}: rails_pulse:status has no action to report") do
+      out = rails "rails_pulse:status"
+      raise "status reports migration work:\n#{out}" unless out.include?("Migrations: none pending")
+      raise "status reports the schema as behind:\n#{out}" unless out.include?("Schema:     up to date")
+    end
+    step("#{label}: rails generate rails_pulse:upgrade copies nothing") do
+      files = migration_files
+      out = rails "generate rails_pulse:upgrade #{database_option}".strip
+      raise "the upgrade changed the migrations folder:\n#{out}" unless migration_files == files
+      raise "the upgrade did not say the app is up to date:\n#{out}" unless out.include?("up to date")
+    end
+    step("#{label}: every migration the install migration lists changes nothing when run") do
+      before = pulse_schema("development")
+      install = migration_files.find { |path| path.end_with?("_install_rails_pulse_tables.rb") }
+      File.write(install, File.read(install).lines.grep_v(/\A# rails_pulse:includes /).join)
+      files = migration_files.size
+      rails "generate rails_pulse:upgrade #{database_option}".strip
+      expect_migration_files(files + GEM_MIGRATIONS.size)
+      rails "db:migrate"
+      raise "the copied migrations changed a current schema" unless pulse_schema("development") == before
+
+      rails "rails_pulse:status"
+    end
+  end
+
+  def migration_files
+    Dir.glob(File.join(@app, @layout == :separate ? "db/rails_pulse_migrate" : "db/migrate", "*.rb")).sort
   end
 
   def prepare_from_nothing_steps(label)

@@ -1,6 +1,7 @@
 require_relative "base_methods"
 require_relative "schema_parser"
 require_relative "../../rails_pulse/installers/config_updater"
+require_relative "../../rails_pulse/installers/migration_files"
 
 module RailsPulse
   module Generators
@@ -115,12 +116,9 @@ module RailsPulse
         inline_install_migrations(migration_dir)
         sync_initializer
 
-        gem_migrations = get_gem_migrations
-        # Compare by name, ignoring timestamps: copies made by this generator
-        # carry a fresh timestamp, while copies made by older versions kept the
-        # gem's original one.
-        existing_names = get_user_migrations(migration_dir).map { |file| name_without_timestamp(file) }
-        new_migrations = gem_migrations.reject { |file| existing_names.include?(name_without_timestamp(file)) }
+        new_migrations = RailsPulse::Installers::MigrationFiles.missing(
+          gem_dir: gem_migrations_path, host_dirs: [ File.join(root_path, migration_dir) ]
+        )
 
         if new_migrations.any?
           say "Found #{new_migrations.size} new migration(s) to copy:", :blue
@@ -430,14 +428,6 @@ module RailsPulse
         end
 
         missing_by_table
-      end
-
-      def get_gem_migrations
-        path = gem_migrations_path
-        return [] unless File.directory?(path)
-
-        # Sorted by the gem's timestamps so copies keep their relative order.
-        Dir.glob("#{path}/*.rb").map { |f| File.basename(f) }.sort
       end
 
       def get_user_migrations(directory)

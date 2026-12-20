@@ -423,6 +423,7 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     end
 
     assert_migration "db/rails_pulse_migrate/install_rails_pulse_tables.rb" do |content|
+      assert_no_match(/rails_pulse:includes/, content)
       assert_match(/raise ActiveRecord::IrreversibleMigration/, content)
       assert_no_match(/drop_table/, content)
       assert Ripper.sexp(content), "generated migration does not parse"
@@ -441,7 +442,24 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     assert_file "db/migrate/20250101000000_install_rails_pulse_tables.rb" do |content|
       assert_match(/drop_table :rails_pulse_routes, if_exists: true/, content)
       assert_no_match(/IrreversibleMigration/, content)
+      assert_no_match(/rails_pulse:includes/, content)
     end
+  end
+
+  test "upgrade copies only migrations the install migration does not list" do
+    create_gem_migration("add_included_feature", "20251019000000")
+    create_gem_migration("add_later_feature", "20251020000000")
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20260101000000_install_rails_pulse_tables.rb"),
+               "# rails_pulse:includes add_included_feature\n")
+
+    output = mock_tables_exist do
+      run_generator
+    end
+
+    assert_match(/Found 1 new migration/, output)
+    assert_migration "db/migrate/add_later_feature.rb"
+    assert_empty Dir.glob(File.join(destination_root, "db/migrate/*_add_included_feature.rb"))
   end
 
   test "running the separate database upgrade twice adds one install migration and no second copies" do

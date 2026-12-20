@@ -22,6 +22,14 @@ The table script must keep the form `RailsPulse::Schema = lambda do |connection|
 5. Add the migration class to `MIGRATION_CLASSES` in `test/migrations/upgrade_migration_test.rb` (filename sort order) and an assertion that the column or table exists after upgrading from the v0.2.7 baseline. Run `rake test_migrations`.
 6. Add a dummy-app copy under `test/dummy/db/migrate/`. `rake verify_dummy_migrations` fails when the two sets differ.
 
+## What a new install already includes
+
+The install migration creates the tables as this version defines them, so every incremental migration shipped so far is already applied. `rails generate rails_pulse:install` records that as one `# rails_pulse:includes NAME` comment line per migration in the install migration, and `RailsPulse::Installers::MigrationFiles` counts those names as present. Both `rails_pulse:status` and the upgrade generator use it, so a new install reports nothing to copy.
+
+The list is written once. A migration shipped later is not in it and is reported and copied whatever its timestamp, which matters for data-only and index-only changes that a column check would miss. `bin/test_database_prepare` removes the list, lets the upgrade copy every migration and checks the schema is unchanged: that is what keeps the list true, and it fails when a new incremental migration does something `db/rails_pulse_schema.rb` does not.
+
+Only `rails_pulse:install` writes the list. The install migrations the upgrade generator adds or rewrites for an app installed before 0.5.1 carry none, because that app's tables may be behind.
+
 ## Rails Pulse Cloud tables
 
 The Cloud tables (`rails_pulse_cloud_installations`, `rails_pulse_cloud_batches`) are opt-in, so they are not in `db/rails_pulse_schema.rb`. `db/rails_pulse_cloud_schema.rb` is their source of truth, in the same form with `RailsPulse::CloudSchema`, and `rails generate rails_pulse:install_cloud` writes its statements into one migration in `db/migrate` or `db/rails_pulse_migrate`.
