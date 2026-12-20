@@ -202,7 +202,7 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
   end
 
   # Rails' own db:prepare action migrates, so only a prerequisite can build an
-  # empty database first. bin/test_separate_database_prepare runs the whole task
+  # empty database first. bin/test_database_prepare runs the whole task
   # against separate databases, which this single-database suite does not have.
   test "db:prepare builds empty separate databases before any of its actions" do
     assert_includes Rake::Task["db:prepare"].prerequisite_tasks,
@@ -218,6 +218,53 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
     end
 
     assert_empty output
+  end
+
+  # Rails' db:prepare loads the schema dump over a database with no
+  # schema_migrations table, so the table has to exist before its action runs.
+  test "db:prepare marks existing Rails Pulse databases before any of its actions" do
+    assert_includes Rake::Task["db:prepare"].prerequisite_tasks, Rake::Task["db:schema:keep_rails_pulse_data"]
+  end
+
+  test "a separate database holding tables but no schema_migrations is given the table" do
+    schema_migration = stub_built_database(schema_migrations: false)
+    schema_migration.expects(:create_table).once
+
+    output = capture_stdout { mark_built_rails_pulse_databases_initialized }
+
+    assert_includes output, "it will be migrated, not rebuilt from the schema dump"
+  end
+
+  test "a separate database that has schema_migrations is left alone" do
+    schema_migration = stub_built_database(schema_migrations: true)
+    schema_migration.expects(:create_table).never
+
+    assert_empty capture_stdout { mark_built_rails_pulse_databases_initialized }
+  end
+
+  test "an empty separate database is left for Rails to build" do
+    schema_migration = stub_built_database(schema_migrations: false, routes: false)
+    schema_migration.expects(:create_table).never
+
+    assert_empty capture_stdout { mark_built_rails_pulse_databases_initialized }
+  end
+
+  test "an app with no rails_pulse database is never marked" do
+    RailsPulse.stubs(:connects_to).returns(nil)
+    ActiveRecord::Base.configurations.stubs(:configs_for).returns(nil)
+    RailsPulse::ApplicationRecord.expects(:establish_connection).never
+
+    assert_empty capture_stdout { mark_built_rails_pulse_databases_initialized }
+  end
+
+  # Before 0.4.0 the separate-database instructions built a rails_pulse
+  # database the models never used; Rails still prepares it.
+  test "a built rails_pulse database the models do not use is given the table too" do
+    schema_migration = stub_built_database(schema_migrations: false)
+    RailsPulse.stubs(:connects_to).returns(nil)
+    schema_migration.expects(:create_table).once
+
+    assert_includes capture_stdout { mark_built_rails_pulse_databases_initialized }, "rails_pulse (test)"
   end
 
   test "db:prepare environments include test only in development" do
@@ -542,6 +589,22 @@ class RailsPulseRakeTest < ActiveSupport::TestCase
   end
 
   private
+
+  # A separate Rails Pulse database in the current environment, as
+  # mark_built_rails_pulse_databases_initialized sees it. Returns the
+  # schema_migrations stand-in to set expectations on.
+  def stub_built_database(schema_migrations:, routes: true)
+    db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new("test", "rails_pulse", { "adapter" => "sqlite3", "database" => "pulse" })
+    schema_migration = stub(table_exists?: schema_migrations)
+    RailsPulse.stubs(:connects_to).returns(database: { writing: :rails_pulse })
+    RailsPulse::ApplicationRecord.stubs(:connection_db_config).returns(db_config)
+    RailsPulse::ApplicationRecord.stubs(:establish_connection)
+    RailsPulse::ApplicationRecord.stubs(:connection_pool).returns(stub(schema_migration: schema_migration))
+    ActiveRecord::Base.configurations.stubs(:configs_for).returns(db_config)
+    ActiveRecord::Tasks::DatabaseTasks.stubs(:env).returns("test")
+    Object.any_instance.stubs(:rails_pulse_routes_table_exists?).returns(routes)
+    schema_migration
+  end
 
   def capture_stdout
     output = StringIO.new

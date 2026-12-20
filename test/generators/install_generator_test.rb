@@ -104,6 +104,71 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
   # Separate Database Tests
 
+  test "separate database install points the models at the rails_pulse database" do
+    run_generator [ "--database=separate" ]
+
+    assert_file "config/initializers/rails_pulse.rb" do |content|
+      assert_match(/^  config\.connects_to = \{\n    database: \{ writing: :rails_pulse, reading: :rails_pulse \}\n  \}\n/, content)
+      assert Ripper.sexp(content), "initializer does not parse"
+    end
+  end
+
+  test "single database install leaves connects_to commented out" do
+    run_generator
+
+    assert_file "config/initializers/rails_pulse.rb" do |content|
+      assert_no_match(/^\s*config\.connects_to/, content)
+    end
+  end
+
+  test "separate database instructions show the rails_pulse entry beside primary" do
+    output = run_generator [ "--database=separate" ]
+
+    assert_match(/^\s+primary:\n\s+<<: \*default\n\s+database: \S+\n\s+rails_pulse:\n\s+<<: \*default\n\s+database: \S*rails_pulse\S*\n\s+migrations_paths: db\/rails_pulse_migrate$/, output)
+    assert_match(/config\.connects_to/, output)
+    assert_no_match(/schema_dump/, output)
+  end
+
+  test "separate database instructions avoid db:prepare on Rails 7.2, which would seed again" do
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    output = run_generator [ "--database=separate" ]
+
+    assert_match(/2\. Run: rails db:create db:migrate \(/, output)
+  end
+
+  test "separate database instructions use db:prepare from Rails 8.0" do
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+
+    output = run_generator [ "--database=separate" ]
+
+    assert_match(/2\. Run: rails db:prepare \(/, output)
+  end
+
+  # Edge Cases
+
+  test "a second install adds nothing and points at the upgrade generator" do
+    run_generator
+    initializer = File.read(File.join(destination_root, "config/initializers/rails_pulse.rb"))
+
+    output = run_generator [ "--database=separate" ]
+
+    assert_match(/already installed in this app/, output)
+    assert_match(/rails generate rails_pulse:upgrade/, output)
+    assert_no_directory "db/rails_pulse_migrate"
+    assert_equal 1, Dir.glob(File.join(destination_root, "db/migrate/*_install_rails_pulse_tables.rb")).size
+    assert_file "config/initializers/rails_pulse.rb", initializer
+  end
+
+  test "an app with an earlier version's table script counts as installed" do
+    setup_test_app_with_schema
+
+    output = run_generator
+
+    assert_match(/already installed in this app/, output)
+    assert_no_file "config/initializers/rails_pulse.rb"
+  end
+
   test "separate database install copies no table script" do
     run_generator [ "--database=separate" ]
 

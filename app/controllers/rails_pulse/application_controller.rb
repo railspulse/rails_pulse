@@ -265,7 +265,7 @@ module RailsPulse
           render json: {
             error: "Rails Pulse #{RailsPulse::VERSION} requires a schema upgrade",
             missing: missing,
-            instructions: RailsPulse::SchemaCheck::UPGRADE_INSTRUCTIONS
+            instructions: RailsPulse::SchemaCheck.not_connected? ? [ RailsPulse::SchemaCheck::NOT_CONNECTED ] : RailsPulse::SchemaCheck.upgrade_instructions
           }, status: :service_unavailable
         end
       end

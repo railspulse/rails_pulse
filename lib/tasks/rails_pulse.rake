@@ -35,6 +35,11 @@ namespace :db do
     task load_rails_pulse_into_empty_databases: :environment do
       load_schema_into_empty_rails_pulse_databases if rails_pulse_table_script_builds_database?
     end
+
+    # No desc: a step of db:prepare, not a command to run by hand.
+    task keep_rails_pulse_data: :environment do
+      mark_built_rails_pulse_databases_initialized
+    end
   end
 
   # Hook into common database tasks only for a separate database that has no
@@ -46,7 +51,9 @@ namespace :db do
   # database: those migrations alter tables only the schema file creates. So empty
   # databases are built in a prerequisite, which runs before all actions. The action
   # below then covers an existing database, creating any table it is missing.
-  task prepare: [ :environment, "schema:load_rails_pulse_into_empty_databases" ] do
+  #
+  # keep_rails_pulse_data runs for every separate database, whatever built it.
+  task prepare: [ :environment, "schema:load_rails_pulse_into_empty_databases", "schema:keep_rails_pulse_data" ] do
     if rails_pulse_table_script_builds_database? && !@rails_pulse_database_built
       Rake::Task["db:schema:load_rails_pulse"].invoke
     end
@@ -141,9 +148,11 @@ def load_schema_into_empty_rails_pulse_databases
     db_config = ActiveRecord::Base.configurations.configs_for(env_name: environment, name: current_config.name)
     next unless db_config
 
-    # Rails builds the database itself when it has a dump to load.
+    # Rails builds the database itself when it has a dump to load. A Ruby dump
+    # goes to the table script's own path, so that file is only a dump once
+    # Rails has written over it.
     dump = ActiveRecord::Tasks::DatabaseTasks.schema_dump_path(db_config)
-    next if dump && File.exist?(dump)
+    next if dump && File.exist?(dump) && !(File.identical?(dump, schema_file) && rails_pulse_table_script?)
 
     with_rails_pulse_connected_to(db_config) do
       next if rails_pulse_database_built?(db_config)
@@ -151,6 +160,37 @@ def load_schema_into_empty_rails_pulse_databases
       load_rails_pulse_schema_files(schema_file)
       record_rails_pulse_migrations_applied
       @rails_pulse_database_built = true if db_config == current_config
+    end
+  end
+end
+
+# db:prepare takes a database with no schema_migrations table for a new one and
+# loads the schema dump into it, which replaces every table. A separate Rails
+# Pulse database built from the table script by a version before 0.4 is in that
+# state while holding data: nothing was ever recorded in it. Giving it the empty
+# table makes Rails migrate it instead, and every migration is a no-op on
+# tables that already have its change.
+#
+# That covers the database the models use and one named rails_pulse that they
+# do not: following the separate-database instructions before 0.4.0 left the
+# second one built and unused, and Rails prepares it all the same.
+def mark_built_rails_pulse_databases_initialized
+  names = [ RailsPulse::Installers::DatabaseSetup::CONVENTIONAL_NAME ]
+  names << RailsPulse::ApplicationRecord.connection_db_config.name if RailsPulse.connects_to.present?
+
+  rails_pulse_environments_to_prepare.product(names.uniq).each do |environment, name|
+    db_config = ActiveRecord::Base.configurations.configs_for(env_name: environment, name: name)
+    next unless db_config
+
+    with_rails_pulse_connected_to(db_config) do
+      pool = RailsPulse::ApplicationRecord.connection_pool
+      next unless rails_pulse_routes_table_exists? && !pool.schema_migration.table_exists?
+
+      pool.schema_migration.create_table
+      puts "[RailsPulse] #{db_config.name} (#{environment}) holds Rails Pulse tables no migration was ever recorded for; " \
+           "it will be migrated, not rebuilt from the schema dump"
+    rescue ActiveRecord::NoDatabaseError
+      next
     end
   end
 end

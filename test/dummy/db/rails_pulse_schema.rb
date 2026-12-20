@@ -28,6 +28,10 @@ RailsPulse::Schema = lambda do |connection|
     return
   end
 
+  # Before anything is created: MySQL does not roll back a table that a later
+  # statement fails after.
+  RailsPulse::RouteIndexes.ensure_supported!(connection)
+
   unless connection.table_exists?(:rails_pulse_routes)
     connection.create_table :rails_pulse_routes do |t|
       t.text :http_methods, null: false, comment: "JSON array of HTTP methods accepted by this route (e.g., [\"GET\",\"POST\"])"

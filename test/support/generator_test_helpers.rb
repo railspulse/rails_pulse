@@ -76,6 +76,18 @@ module GeneratorTestHelpers
     YAML
   end
 
+  # The generators ask DatabaseSetup which database the models use. The dummy
+  # app's models use the primary, so a test about a separate database says so.
+  def assume_separate_database(schema_dump_disabled: false)
+    setup = RailsPulse::Installers::DatabaseSetup
+    setup.any_instance.stubs(:separate?).returns(true)
+    setup.any_instance.stubs(:name).returns("rails_pulse")
+    setup.any_instance.stubs(:migrations_dir).returns("db/rails_pulse_migrate")
+    setup.any_instance.stubs(:migrations_paths_missing?).returns(false)
+    setup.any_instance.stubs(:schema_dump_disabled?).returns(schema_dump_disabled)
+    setup.any_instance.stubs(:unconnected_config).returns(nil)
+  end
+
   def migration_content(name, class_name = nil)
     class_name ||= name.camelize
     <<~RUBY

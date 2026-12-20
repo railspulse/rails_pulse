@@ -107,47 +107,95 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
 
   test "a separate database without the install migration points at the upgrade generator" do
     assume_clean_install
-    assume_separate_database
-    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).with("db/rails_pulse_migrate").returns(false)
+    assume_separate_database(install_migration: false)
 
     assert_not report
-    assert_match(/no Rails Pulse install migration.*Run: rails generate rails_pulse:upgrade/, @output.string)
+    assert_match(/neither a Rails Pulse install migration nor a schema dump.*Run: rails generate rails_pulse:upgrade/, @output.string)
+  end
+
+  test "a separate database Rails has a schema dump for can do without the install migration" do
+    assume_clean_install
+    assume_separate_database(install_migration: false, schema_dump: true)
+
+    assert report
   end
 
   test "a separate database with the install migration needs nothing" do
     assume_clean_install
     assume_separate_database
-    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
 
     assert report
     assert_not_includes @output.string, "schema_dump"
   end
 
+  test "a separate database with no migrations_paths is an action" do
+    assume_clean_install
+    assume_separate_database(migrations_paths_missing: true)
+
+    assert_not report
+    assert_match(/has no migrations_paths.*Add: migrations_paths: db\/rails_pulse_migrate/, @output.string)
+  end
+
+  test "a separate database under another name is migrated by that name" do
+    assume_separate_database(name: "metrics")
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:gem_migrations_not_in_host).returns([])
+    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:pending_migrations).returns([ "20990101000000_future_change.rb" ])
+
+    assert_not report
+    assert_match(/Run pending migrations: rails db:migrate:metrics/, @output.string)
+  end
+
   test "a single database is not asked for a separate install migration" do
     assume_clean_install
-    RailsPulse::Tasks::StatusReporter.any_instance.expects(:install_migration_in?).never
+    RailsPulse::Installers::DatabaseSetup.any_instance.expects(:install_migration?).never
 
     assert report
   end
 
-  test "schema_dump false on a separate database is an action on Rails 7.2" do
+  test "schema_dump false on a separate database is an action on every Rails version" do
     assume_clean_install
-    assume_separate_database("schema_dump" => false)
-    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
+    assume_separate_database(schema_dump_disabled: true)
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.1.0"))
+
+    assert_not report
+    assert_match(/Action needed:.*Remove schema_dump: false from the rails_pulse entry.*rails db:migrate:rails_pulse.*cannot rebuild this database for tests/m, @output.string)
+    assert_no_match(/Rails 7\.2/, @output.string)
+  end
+
+  test "schema_dump false on Rails 7.2 also names the db:prepare failure" do
+    assume_clean_install
+    assume_separate_database(schema_dump_disabled: true)
     Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
 
     assert_not report
-    assert_match(/Action needed:.*Remove schema_dump: false.*On Rails 7\.2, db:prepare fails/m, @output.string)
+    assert_match(/on Rails 7\.2 db:prepare fails on a new one/, @output.string)
   end
 
-  test "schema_dump false on a separate database is a suggestion from Rails 8.0" do
+  test "an unused rails_pulse database is a suggestion while the primary has the tables" do
     assume_clean_install
-    assume_separate_database("schema_dump" => false)
-    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:install_migration_in?).returns(true)
-    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:unconnected_config).returns(Object.new)
 
     assert report
-    assert_match(/Suggestions:.*Remove schema_dump: false.*no longer needed/m, @output.string)
+    assert_match(/Suggestions:.*rails_pulse database that Rails Pulse does not use/m, @output.string)
+  end
+
+  test "missing tables with an unconnected rails_pulse database point at connects_to" do
+    assume_clean_install
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:unconnected_config).returns(Object.new)
+    RailsPulse::SchemaCheck.stubs(:missing).returns(RailsPulse::SchemaCheck::REQUIRED_TABLES.index_with { [ :table ] })
+
+    assert_not report
+    assert_match(/config\.connects_to is not set/, @output.string)
+    assert_no_match(/Schema is behind the gem/, @output.string)
+  end
+
+  test "missing tables with the install migration present point at creating them" do
+    assume_clean_install
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:install_migration?).returns(true)
+    RailsPulse::SchemaCheck.stubs(:missing).returns(RailsPulse::SchemaCheck::REQUIRED_TABLES.index_with { [ :table ] })
+
+    assert_not report
+    assert_match(/tables have not been created\. Run: rails db:migrate/, @output.string)
   end
 
   test "an outstanding route backfill is reported" do
@@ -524,13 +572,15 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
   # at Rails.root's expected place in every worker, its migrations live in
   # test/dummy/db/migrate, and fixtures may leave routes without actions.
   # Pin those so each test controls exactly one variable.
-  def assume_separate_database(settings = {})
-    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: :rails_pulse })
-    db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(
-      "test", "rails_pulse",
-      { "adapter" => "sqlite3", "database" => "pulse", "migrations_paths" => "db/rails_pulse_migrate" }.merge(settings)
-    )
-    RailsPulse::Tasks::StatusReporter.any_instance.stubs(:pulse_database_config).returns(db_config)
+  def assume_separate_database(name: "rails_pulse", install_migration: true, schema_dump: false, schema_dump_disabled: false, migrations_paths_missing: false)
+    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: name.to_sym })
+    setup = RailsPulse::Installers::DatabaseSetup
+    setup.any_instance.stubs(:name).returns(name)
+    setup.any_instance.stubs(:migrations_dir).returns("db/rails_pulse_migrate")
+    setup.any_instance.stubs(:install_migration?).returns(install_migration)
+    setup.any_instance.stubs(:schema_dump?).returns(schema_dump)
+    setup.any_instance.stubs(:schema_dump_disabled?).returns(schema_dump_disabled)
+    setup.any_instance.stubs(:migrations_paths_missing?).returns(migrations_paths_missing)
   end
 
   def assume_clean_install

@@ -15,7 +15,8 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
 
   setup do
     prepare_destination
-    setup_test_app_with_schema
+    FileUtils.mkdir_p(File.join(destination_root, "config"))
+    write_migration "db/migrate/20261001000000_install_rails_pulse_tables.rb"
   end
 
   # Single Database Tests
@@ -54,8 +55,8 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
 
   # Separate Database Tests
 
-  test "a separate database detected from database.yml gets the migration in db/rails_pulse_migrate" do
-    File.write(File.join(destination_root, "config/database.yml"), separate_database_yml)
+  test "a separate database gets the migration in db/rails_pulse_migrate" do
+    assume_separate_database
     output = run_generator
 
     assert_migration "db/rails_pulse_migrate/install_rails_pulse_cloud_tables.rb"
@@ -72,10 +73,9 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
 
   # Edge Cases
 
-  test "an install migration counts as a Rails Pulse install" do
-    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
-    FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
-    File.write(File.join(destination_root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+  test "an install migration in db/rails_pulse_migrate counts as a Rails Pulse install" do
+    FileUtils.rm_rf(File.join(destination_root, "db/migrate"))
+    write_migration "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"
 
     run_generator [ "--database=separate" ]
 
@@ -83,15 +83,56 @@ class InstallCloudGeneratorTest < Rails::Generators::TestCase
   end
 
   test "refuses without a Rails Pulse install" do
-    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
+    FileUtils.rm_rf(File.join(destination_root, "db/migrate"))
+    RailsPulse::Generators::InstallCloudGenerator.any_instance.stubs(:rails_pulse_tables_exist?).returns(false)
 
-    assert_raises(SystemExit) { capture(:stdout) { run_generator } }
+    output = refused_output
+
+    assert_match(/Rails Pulse not detected/, output)
     assert_no_directory "db/migrate"
   end
 
-  test "Rails' own schema dump at db/rails_pulse_schema.rb is not a Rails Pulse install" do
-    File.write(File.join(destination_root, "db/rails_pulse_schema.rb"), "ActiveRecord::Schema[8.1].define(version: 1) do\nend\n")
+  test "an app installed by an earlier version is sent to the upgrade generator first" do
+    FileUtils.rm_rf(File.join(destination_root, "db/migrate"))
+    setup_test_app_with_schema
+    RailsPulse::Generators::InstallCloudGenerator.any_instance.stubs(:rails_pulse_tables_exist?).returns(false)
 
-    assert_raises(SystemExit) { capture(:stdout) { run_generator } }
+    output = refused_output
+
+    assert_match(/installed by an earlier version/, output)
+    assert_match(/rails generate rails_pulse:upgrade/, output)
+    assert_no_directory "db/migrate"
+  end
+
+  test "existing tables with no install migration also mean an earlier version" do
+    FileUtils.rm_rf(File.join(destination_root, "db/migrate"))
+    RailsPulse::Generators::InstallCloudGenerator.any_instance.stubs(:rails_pulse_tables_exist?).returns(true)
+
+    assert_match(/installed by an earlier version/, refused_output)
+  end
+
+  test "a second run adds no second migration" do
+    run_generator
+    output = run_generator
+
+    assert_match(/already in db\/migrate\. Run: rails db:migrate/, output)
+    assert_equal 1, Dir.glob(File.join(destination_root, "db/migrate/*_install_rails_pulse_cloud_tables.rb")).size
+  end
+
+  private
+
+  def write_migration(relative)
+    path = File.join(destination_root, relative)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "")
+  end
+
+  # What the generator prints before it exits with an error
+  def refused_output
+    capture(:stdout) do
+      error = assert_raises(SystemExit) { generator.invoke_all }
+
+      assert_equal 1, error.status
+    end
   end
 end

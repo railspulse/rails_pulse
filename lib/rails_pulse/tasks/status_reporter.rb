@@ -82,9 +82,7 @@ module RailsPulse
 
       def print_database
         connection = RailsPulse::ApplicationRecord.connection
-        name = RailsPulse::ApplicationRecord.connection_db_config.name
-        separate = config.connects_to.present?
-        output.puts "Database:   #{connection.adapter_name} (#{name}#{separate ? ", separate Pulse database" : ""})"
+        output.puts "Database:   #{connection.adapter_name} (#{setup.name}#{setup.separate? ? ", separate Pulse database" : ""})"
       rescue StandardError => e
         output.puts "Database:   unavailable (#{e.class}: #{e.message})"
         action "Database connection failed; nothing below could be checked."
@@ -103,7 +101,21 @@ module RailsPulse
         missing.each do |table, columns|
           output.puts(columns == [ :table ] ? "              #{table}: table missing" : "              #{table}: missing #{columns.join(', ')}")
         end
-        action "Schema is behind the gem. Run: #{upgrade_commands.join(' && ')}"
+        action(schema_action(missing))
+      end
+
+      # Which command fixes it depends on why the tables are behind: nothing
+      # created yet, created in a database the models are not connected to, or
+      # created by an older version.
+      def schema_action(missing)
+        no_tables = RailsPulse::SchemaCheck::CORE_TABLES.all? { |table| missing[table] == [ :table ] }
+        if no_tables && setup.unconnected_config
+          RailsPulse::SchemaCheck::NOT_CONNECTED
+        elsif no_tables && setup.install_migration?
+          "Rails Pulse's tables have not been created. Run: #{setup.separate? ? setup.prepare_command : 'rails db:migrate'}"
+        else
+          "Schema is behind the gem. Run: #{upgrade_commands.join(' && ')}"
+        end
       end
 
       def print_migrations
@@ -129,38 +141,36 @@ module RailsPulse
         end
       end
 
-      # A separate database needs the install migration for Rails to build it
-      # in a new environment, and Rails 7.2 cannot prepare a new database at
-      # all while schema_dump is false.
+      # A separate database needs its own migrations folder and the install
+      # migration in it for Rails to build it in a new environment, and a
+      # schema dump for db:setup, db:schema:load and db:test:prepare to.
       def check_separate_database_setup
-        return unless config.connects_to.present?
-
-        db_config = pulse_database_config
-        unless install_migration_in?(db_config.migrations_paths || "db/migrate")
-          action "This app has no Rails Pulse install migration, so Rails cannot build a new Rails Pulse database. " \
-                 "Run: rails generate rails_pulse:upgrade"
+        unless setup.separate?
+          if setup.unconnected_config && RailsPulse::SchemaCheck.current?
+            suggest "config/database.yml has a rails_pulse database that Rails Pulse does not use: config.connects_to is not set, " \
+                    "so its tables are in the primary database. Remove the entry, or set config.connects_to to move to it."
+          end
+          return
         end
-        return unless db_config.configuration_hash[:schema_dump] == false
 
-        text = "Remove schema_dump: false from the rails_pulse entry in config/database.yml, " \
-               "then run rails db:migrate:rails_pulse and commit the schema file Rails writes"
-        if Rails.gem_version < Gem::Version.new("8.0")
-          action "#{text}. On Rails 7.2, db:prepare fails on a new database while it is set."
-        else
-          suggest "#{text}; it is no longer needed."
+        if setup.migrations_paths_missing?
+          action "The #{setup.name} entry in config/database.yml has no migrations_paths, so Rails runs the app's own " \
+                 "migrations against the Rails Pulse database. Add: migrations_paths: db/rails_pulse_migrate"
+        elsif !setup.install_migration? && !setup.schema_dump?
+          action "This app has neither a Rails Pulse install migration nor a schema dump for the #{setup.name} database, " \
+                 "so Rails cannot build a new one. Run: rails generate rails_pulse:upgrade"
         end
+        return unless setup.schema_dump_disabled?
+
+        action "Remove schema_dump: false from the #{setup.name} entry in config/database.yml, then run " \
+               "#{setup.migrate_command} and commit the schema file Rails writes. While it is set Rails cannot " \
+               "rebuild this database for tests or with db:setup#{', and on Rails 7.2 db:prepare fails on a new one' if Rails.gem_version < Gem::Version.new('8.0')}."
       rescue StandardError
         nil
       end
 
-      def pulse_database_config
-        RailsPulse::ApplicationRecord.connection_db_config
-      end
-
-      def install_migration_in?(paths)
-        Array(paths).any? do |path|
-          Dir.glob(Rails.root.join(path, "*_install_rails_pulse_tables.rb").to_s).any?
-        end
+      def setup
+        @setup ||= RailsPulse::Installers::DatabaseSetup.new
       end
 
       def print_route_backfill
@@ -520,7 +530,7 @@ module RailsPulse
       end
 
       def migrate_command
-        config.connects_to.present? ? "rails db:migrate:rails_pulse" : "rails db:migrate"
+        setup.migrate_command
       end
 
       def days(duration)
