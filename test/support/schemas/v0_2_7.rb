@@ -128,7 +128,7 @@ module RailsPulse
           t.datetime :period_start, null: false
           t.datetime :period_end, null: false
           t.string :period_type, null: false
-          t.references :summarizable, polymorphic: true, null: false, index: true
+          t.references :summarizable, polymorphic: true, null: false, index: false
           t.integer :count, default: 0, null: false
           t.float :avg_duration
           t.float :min_duration

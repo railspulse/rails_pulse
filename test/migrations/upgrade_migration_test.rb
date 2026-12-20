@@ -39,6 +39,7 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
     AddHistogramToRailsPulseSummaries
     AddRequestContextToExceptionOccurrences
     AddContextToExceptionOccurrences
+    AddSummarizableIndexToRailsPulseSummaries
   ].freeze
 
   def setup
@@ -51,6 +52,18 @@ class UpgradeMigrationTest < ActiveSupport::TestCase
   end
 
   # Structure Tests
+
+  test "upgrade from v0.2.7 adds the summarizable index a 0.2.x install was created without" do
+    load_baseline(RailsPulse::TestSchemas::V027)
+
+    assert_not @conn.index_exists?(:rails_pulse_summaries, [ :summarizable_type, :summarizable_id ],
+      name: "index_rails_pulse_summaries_on_summarizable")
+
+    run_all_migrations
+
+    assert @conn.index_exists?(:rails_pulse_summaries, [ :summarizable_type, :summarizable_id ],
+      name: "index_rails_pulse_summaries_on_summarizable"), "summarizable index missing on summaries"
+  end
 
   test "upgrade from v0.2.7 adds controller_action to routes" do
     load_baseline(RailsPulse::TestSchemas::V027)
