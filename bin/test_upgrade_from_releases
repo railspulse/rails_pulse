@@ -123,7 +123,7 @@ class ReleaseUpgradeTest
       @app.rails "generate rails_pulse:install#{' --database=separate' if @separate}"
       connect_models if @connected
       %w[development production].each do |environment|
-        @app.rails(@separate ? "db:prepare" : "db:migrate", environment)
+        build_with_release(environment)
         store_route(environment)
       end
     end
@@ -197,10 +197,25 @@ class ReleaseUpgradeTest
     if output.match?(/remove schema_dump: false/i)
       @app.write "config/database.yml", @app.read("config/database.yml").lines.grep_v(/schema_dump: false/).join
     end
-    commands = output.scan(/Run(?: pending migrations)?: (rails [\w:]+(?: && rails [\w:]+)*)/).flatten.flat_map { |line| line.split(" && ") }
+    commands = output.scan(/Run(?: pending migrations)?: (rails [\w:]+(?: \w+:[\w:]+)*(?: && rails [\w:]+)*)/).flatten.flat_map { |line| line.split(" && ") }
     commands.uniq.reject { |command| command.include?("generate") }.each do |command|
       @app.rails command.delete_prefix("rails "), environment
     end
+  end
+
+  # Releases from 0.4.0 to 0.5.0 told separate-database apps to set
+  # schema_dump: false, and Rails 7.2's db:prepare raises on a new database
+  # with no dump path. An app on 7.2 got its tables from the release's own
+  # load task instead.
+  def build_with_release(environment)
+    return @app.rails("db:migrate", environment) unless @separate
+
+    @app.rails("db:prepare", environment)
+  rescue TemporaryHostApp::CommandFailed
+    raise unless Gem::Version.new(@rails) < Gem::Version.new("8.0")
+
+    @app.rails("db:create", environment)
+    @app.rails("db:schema:load_rails_pulse", environment)
   end
 
   def connect_models
