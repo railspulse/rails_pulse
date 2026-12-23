@@ -31,8 +31,9 @@ class CustomDateRangeTest < ApplicationSystemTestCase
     # Verify modal appears
     assert_custom_picker_visible
 
-    # Verify datepicker is configured to show 2 months (hidden input element)
-    assert_selector '[data-rails-pulse--datepicker-show-months-value="2"]', visible: :all, wait: 3
+    # Verify there is a separate picker for each end of the range (hidden inputs)
+    assert_selector "#time_range_custom_start", visible: :all, wait: 3
+    assert_selector "#time_range_custom_end", visible: :all, wait: 3
 
     # Verify close button (X) is visible
     assert_selector '[data-action*="time-range#cancelCustom"]', visible: true
@@ -45,19 +46,13 @@ class CustomDateRangeTest < ApplicationSystemTestCase
     sleep 0.5
 
     # Set the date range using flatpickr API
-    page.execute_script(<<~JS)
-      var dateInput = document.querySelector('[data-rails-pulse--time-range-target="dateInput"]');
-      if (dateInput && dateInput._flatpickr) {
-        dateInput._flatpickr.setDate(['#{start_date}', '#{end_date}'], true);
-      }
-    JS
+    set_custom_range_inputs(start_date, end_date)
 
     sleep 0.3
 
-    # Verify the date input has a value (wait for it to be available)
-    date_input_value = find('[data-rails-pulse--time-range-target="dateInput"]', visible: :all, wait: 5).value
-
-    assert_predicate date_input_value, :present?, "Date input should have a value"
+    # Verify both inputs have a value
+    assert_equal start_date, find("#time_range_custom_start", visible: :all).value
+    assert_equal end_date, find("#time_range_custom_end", visible: :all).value
 
     # === STEP 4: Apply custom range ===
     within('[data-rails-pulse--time-range-target="modal"]') do
@@ -133,12 +128,7 @@ class CustomDateRangeTest < ApplicationSystemTestCase
 
     sleep 0.5
 
-    page.execute_script(<<~JS)
-      var dateInput = document.querySelector('[data-rails-pulse--time-range-target="dateInput"]');
-      if (dateInput && dateInput._flatpickr) {
-        dateInput._flatpickr.setDate(['#{start_date_new}', '#{end_date_new}'], true);
-      }
-    JS
+    set_custom_range_inputs(start_date_new, end_date_new)
 
     sleep 0.3
 
@@ -152,5 +142,66 @@ class CustomDateRangeTest < ApplicationSystemTestCase
     label_text_final = find('[data-rails-pulse--time-range-target="label"]').text
 
     assert_predicate label_text_final, :present?, "Time range label should show new custom dates"
+  end
+
+  test "picking a one hour window on a single day through the pickers" do
+    day = Date.current
+    open_custom_range_modal
+
+    pick_date_time "time_range_custom_start", day, hour: 2
+    pick_date_time "time_range_custom_end", day, hour: 3
+
+    within('[data-rails-pulse--time-range-target="modal"]') { click_button "Apply" }
+
+    # The time field starts at 12 PM, so 2 and 3 are afternoon hours
+    label = day.strftime("%b %-d")
+
+    assert_time_range_label "#{label}, 14:00 – #{label}, 15:00"
+  end
+
+  test "an end before the start is rejected, and cancelling empties both pickers" do
+    day = Date.current
+    open_custom_range_modal
+
+    pick_date_time "time_range_custom_start", day, hour: 3
+    pick_date_time "time_range_custom_end", day, hour: 2
+
+    within('[data-rails-pulse--time-range-target="modal"]') { click_button "Apply" }
+
+    assert_text "The end must be after the start."
+    assert_custom_picker_visible
+
+    close_custom_range_modal
+    find(".time-range-trigger").click
+    find("button", text: "Custom Range...").click
+
+    assert_custom_picker_visible
+    assert_equal "", find("#time_range_custom_start + input").value
+    assert_equal "", find("#time_range_custom_end + input").value
+  end
+
+  private
+
+  def open_custom_range_modal
+    visit_rails_pulse_path "/routes"
+    find(".time-range-trigger").click
+    find("button", text: "Custom Range...").click
+
+    assert_custom_picker_visible
+  end
+
+  # Clicks through the picker the way a user does. Flatpickr hides the input
+  # with the id and shows a formatted copy right after it.
+  def pick_date_time(id, day, hour:)
+    find("##{id} + input").click
+
+    within(".flatpickr-calendar.open") do
+      find(".flatpickr-day[aria-label='#{day.strftime('%B %-d, %Y')}']").click
+      field = find(".flatpickr-hour")
+      field.set(hour.to_s)
+      field.send_keys(:enter)
+    end
+
+    assert_no_selector ".flatpickr-calendar.open"
   end
 end
