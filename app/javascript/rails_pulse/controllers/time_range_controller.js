@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
 export default class extends Controller {
-  static targets = ["modalWrapper", "modal", "dateInput", "label", "trigger", "error"]
+  static targets = ["modalWrapper", "modal", "startInput", "endInput", "label", "trigger", "error"]
   static values = { url: String }
 
   selectPreset(event) {
@@ -35,9 +35,10 @@ export default class extends Controller {
   cancelCustom(event) {
     event.preventDefault()
 
-    // Clear the date input
-    if (this.hasDateInputTarget) {
-      this.dateInputTarget.value = ""
+    // Clear both pickers, including the formatted value flatpickr displays
+    for (const input of [...this.startInputTargets, ...this.endInputTargets]) {
+      input._flatpickr?.clear()
+      input.value = ""
     }
 
     // Hide custom modal
@@ -66,6 +67,13 @@ export default class extends Controller {
     if (this.hasErrorTarget) this.errorTarget.hidden = true
   }
 
+  showError(message) {
+    if (!this.hasErrorTarget) return
+
+    this.errorTarget.textContent = message
+    this.errorTarget.hidden = false
+  }
+
   closeOnClickOutside(event) {
     if (this.hasModalTarget && event.target === this.modalWrapperTarget) {
       this.cancelCustom(event)
@@ -75,14 +83,19 @@ export default class extends Controller {
   applyCustom(event) {
     event.preventDefault()
 
-    const dateRange = this.dateInputTarget.value
+    const start = this.startInputTarget.value.trim()
+    const end = this.endInputTarget.value.trim()
 
-    if (!dateRange || !dateRange.includes(' to ')) {
-      if (this.hasErrorTarget) this.errorTarget.hidden = false
+    if (!start || !end) {
+      this.showError("Pick a start and an end.")
       return
     }
 
-    const [start, end] = dateRange.split(' to ').map(d => d.trim())
+    // Both are "Y-m-d H:i", so string order is time order
+    if (end <= start) {
+      this.showError("The end must be after the start.")
+      return
+    }
 
     // Hide custom modal
     this.closeModal()

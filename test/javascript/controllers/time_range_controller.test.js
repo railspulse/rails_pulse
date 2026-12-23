@@ -12,8 +12,9 @@ const HTML = `
     </div>
     <div data-time-range-target="modalWrapper" style="display: none">
       <div data-time-range-target="modal">
-        <input data-time-range-target="dateInput" type="text" value="" />
-        <p data-time-range-target="error" hidden>Pick a start date and an end date.</p>
+        <input data-time-range-target="startInput" type="text" value="" />
+        <input data-time-range-target="endInput" type="text" value="" />
+        <p data-time-range-target="error" hidden></p>
       </div>
     </div>
   </div>
@@ -44,7 +45,12 @@ describe('TimeRangeController', () => {
   }
 
   function modalWrapper() { return element.querySelector('[data-time-range-target="modalWrapper"]') }
-  function dateInput() { return element.querySelector('[data-time-range-target="dateInput"]') }
+  function startInput() { return element.querySelector('[data-time-range-target="startInput"]') }
+  function endInput() { return element.querySelector('[data-time-range-target="endInput"]') }
+  function setRange(start, end) {
+    startInput().value = start
+    endInput().value = end
+  }
   function popoverEl() { return element.querySelector('[popover]') }
   function errorMessage() { return element.querySelector('[data-time-range-target="error"]') }
 
@@ -79,10 +85,11 @@ describe('TimeRangeController', () => {
     expect(document.body.style.overflow).toBe('')
   })
 
-  it('cancelCustom clears the date input', () => {
-    dateInput().value = '2024-01-01 to 2024-01-31'
+  it('cancelCustom clears both inputs', () => {
+    setRange('2024-01-01 09:00', '2024-01-31 10:00')
     ctrl().cancelCustom({ preventDefault: vi.fn() })
-    expect(dateInput().value).toBe('')
+    expect(startInput().value).toBe('')
+    expect(endInput().value).toBe('')
   })
 
   it('cancelCustom closes the modal', () => {
@@ -101,7 +108,7 @@ describe('TimeRangeController', () => {
 
   it('does not close when click target is inside the modal', () => {
     ctrl().showCustom({ preventDefault: vi.fn() })
-    ctrl().closeOnClickOutside({ target: dateInput(), preventDefault: vi.fn() })
+    ctrl().closeOnClickOutside({ target: startInput(), preventDefault: vi.fn() })
     expect(modalWrapper().style.display).toBe('flex')
   })
 
@@ -109,29 +116,45 @@ describe('TimeRangeController', () => {
 
   it('closes the modal after applying', () => {
     ctrl().showCustom({ preventDefault: vi.fn() })
-    dateInput().value = '2024-01-01 to 2024-01-31'
+    setRange('2024-01-01 09:00', '2024-01-01 10:00')
     ctrl().applyCustom({ preventDefault: vi.fn() })
     expect(modalWrapper().style.display).toBe('none')
   })
 
   it('submits the form with start and end times', () => {
-    dateInput().value = '2024-01-01 to 2024-01-31'
+    setRange('2024-01-01 09:00', '2024-01-01 10:00')
     ctrl().applyCustom({ preventDefault: vi.fn() })
     expect(HTMLFormElement.prototype.submit).toHaveBeenCalledOnce()
     const form = document.body.querySelector('form[action="/time_range"]')
-    expect(form.querySelector('[name="start_time"]').value).toBe('2024-01-01')
-    expect(form.querySelector('[name="end_time"]').value).toBe('2024-01-31')
+    expect(form.querySelector('[name="start_time"]').value).toBe('2024-01-01 09:00')
+    expect(form.querySelector('[name="end_time"]').value).toBe('2024-01-01 10:00')
   })
 
-  it('shows a message and does not submit when date range is missing', () => {
-    dateInput().value = ''
+  it.each([
+    ['both are missing', '', ''],
+    ['the start is missing', '', '2024-01-01 10:00'],
+    ['the end is missing', '2024-01-01 09:00', '']
+  ])('shows a message and does not submit when %s', (_, start, end) => {
+    setRange(start, end)
     ctrl().applyCustom({ preventDefault: vi.fn() })
     expect(errorMessage().hidden).toBe(false)
+    expect(errorMessage().textContent).toBe('Pick a start and an end.')
+    expect(HTMLFormElement.prototype.submit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['before the start', '2024-01-01 09:00'],
+    ['equal to the start', '2024-01-01 10:00']
+  ])('shows a message and does not submit when the end is %s', (_, end) => {
+    setRange('2024-01-01 10:00', end)
+    ctrl().applyCustom({ preventDefault: vi.fn() })
+    expect(errorMessage().hidden).toBe(false)
+    expect(errorMessage().textContent).toBe('The end must be after the start.')
     expect(HTMLFormElement.prototype.submit).not.toHaveBeenCalled()
   })
 
   it('hides the message once a range is chosen', () => {
-    dateInput().value = ''
+    setRange('', '')
     ctrl().applyCustom({ preventDefault: vi.fn() })
     ctrl().clearError()
     expect(errorMessage().hidden).toBe(true)
@@ -154,7 +177,7 @@ describe('TimeRangeController', () => {
   })
 
   it('hides the message again when the modal closes', () => {
-    dateInput().value = ''
+    setRange('', '')
     ctrl().applyCustom({ preventDefault: vi.fn() })
     ctrl().closeModal()
     expect(errorMessage().hidden).toBe(true)
