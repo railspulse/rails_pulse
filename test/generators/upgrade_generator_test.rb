@@ -476,7 +476,7 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     assert_match(/migrations_paths: db\/rails_pulse_migrate/, output)
   end
 
-  test "a separate database whose install migration has not run is pointed at db:prepare" do
+  test "a separate database whose install migration has not run is told how to create the tables" do
     FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
     assume_separate_database
     FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
@@ -486,7 +486,9 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
       run_generator
     end
 
-    assert_match(/tables have not been created yet\. Run: rails db:prepare/, output)
+    command = Rails.gem_version >= Gem::Version.new("8.0") ? "rails db:prepare" : "rails db:create db:migrate"
+
+    assert_includes output, "tables have not been created yet. Run: #{command}\n"
   end
 
   test "a forced separate upgrade compares columns on the Rails Pulse connection" do
