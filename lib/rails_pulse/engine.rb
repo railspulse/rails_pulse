@@ -19,6 +19,8 @@ require "ransack"
 module RailsPulse
   # Installer services
   module Installers
+    autoload :DatabaseSetup, File.expand_path("installers/database_setup", __dir__)
+    autoload :MigrationFiles, File.expand_path("installers/migration_files", __dir__)
     autoload :MigrationInstaller, File.expand_path("installers/migration_installer", __dir__)
     autoload :ConfigInstaller, File.expand_path("installers/config_installer", __dir__)
     autoload :ConfigUpdater, File.expand_path("installers/config_updater", __dir__)

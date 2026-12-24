@@ -82,9 +82,7 @@ module RailsPulse
 
       def print_database
         connection = RailsPulse::ApplicationRecord.connection
-        name = RailsPulse::ApplicationRecord.connection_db_config.name
-        separate = config.connects_to.present?
-        output.puts "Database:   #{connection.adapter_name} (#{name}#{separate ? ", separate Pulse database" : ""})"
+        output.puts "Database:   #{connection.adapter_name} (#{setup.name}#{setup.separate? ? ", separate Pulse database" : ""})"
       rescue StandardError => e
         output.puts "Database:   unavailable (#{e.class}: #{e.message})"
         action "Database connection failed; nothing below could be checked."
@@ -103,10 +101,25 @@ module RailsPulse
         missing.each do |table, columns|
           output.puts(columns == [ :table ] ? "              #{table}: table missing" : "              #{table}: missing #{columns.join(', ')}")
         end
-        action "Schema is behind the gem. Run: #{upgrade_commands.join(' && ')}"
+        action(schema_action(missing))
+      end
+
+      # Which command fixes it depends on why the tables are behind: nothing
+      # created yet, created in a database the models are not connected to, or
+      # created by an older version.
+      def schema_action(missing)
+        no_tables = RailsPulse::SchemaCheck::CORE_TABLES.all? { |table| missing[table] == [ :table ] }
+        if no_tables && setup.unconnected_config
+          RailsPulse::SchemaCheck::NOT_CONNECTED
+        elsif no_tables && setup.install_migration?
+          "Rails Pulse's tables have not been created. Run: #{setup.separate? ? setup.prepare_command : 'rails db:migrate'}"
+        else
+          "Schema is behind the gem. Run: #{upgrade_commands.join(' && ')}"
+        end
       end
 
       def print_migrations
+        check_separate_database_setup
         not_copied = gem_migrations_not_in_host
         pending = pending_migrations
 
@@ -126,6 +139,38 @@ module RailsPulse
           pending.each { |name| output.puts "              #{name}" }
           action "Run pending migrations: #{migrate_command}"
         end
+      end
+
+      # A separate database needs its own migrations folder and the install
+      # migration in it for Rails to build it in a new environment, and a
+      # schema dump for db:setup, db:schema:load and db:test:prepare to.
+      def check_separate_database_setup
+        unless setup.separate?
+          if setup.unconnected_config && RailsPulse::SchemaCheck.current?
+            suggest "config/database.yml has a rails_pulse database that Rails Pulse does not use: config.connects_to is not set, " \
+                    "so its tables are in the primary database. Remove the entry, or set config.connects_to to move to it."
+          end
+          return
+        end
+
+        if setup.migrations_paths_missing?
+          action "The #{setup.name} entry in config/database.yml has no migrations_paths, so Rails runs the app's own " \
+                 "migrations against the Rails Pulse database. Add: migrations_paths: db/rails_pulse_migrate"
+        elsif !setup.install_migration? && !setup.schema_dump?
+          action "This app has neither a Rails Pulse install migration nor a schema dump for the #{setup.name} database, " \
+                 "so Rails cannot build a new one. Run: rails generate rails_pulse:upgrade"
+        end
+        return unless setup.schema_dump_disabled?
+
+        action "Remove schema_dump: false from the #{setup.name} entry in config/database.yml, then run " \
+               "#{setup.migrate_command} and commit the schema file Rails writes. While it is set Rails cannot " \
+               "rebuild this database for tests or with db:setup#{', and on Rails 7.2 db:prepare fails on a new one' if Rails.gem_version < Gem::Version.new('8.0')}."
+      rescue StandardError
+        nil
+      end
+
+      def setup
+        @setup ||= RailsPulse::Installers::DatabaseSetup.new
       end
 
       def print_route_backfill
@@ -463,18 +508,11 @@ module RailsPulse
 
       # -- helpers ------------------------------------------------------------
 
-      # Matched by name with timestamps stripped: the upgrade generator stamps
-      # each copy with a fresh timestamp, so the host's filename never matches
-      # the gem's exactly.
       def gem_migrations_not_in_host
-        gem_dir = RailsPulse::Engine.root.join("db", "rails_pulse_migrate")
-        return [] unless gem_dir.directory?
-
-        host = %w[db/migrate db/rails_pulse_migrate].flat_map do |dir|
-          Dir.glob(Rails.root.join(dir, "*.rb").to_s).map { |f| File.basename(f).sub(/\A\d+_/, "") }
-        end
-        Dir.glob(gem_dir.join("*.rb").to_s).map { |f| File.basename(f) }.sort
-           .reject { |name| host.include?(name.sub(/\A\d+_/, "")) }
+        RailsPulse::Installers::MigrationFiles.missing(
+          gem_dir: RailsPulse::Engine.root.join("db/rails_pulse_migrate"),
+          host_dirs: %w[db/migrate db/rails_pulse_migrate].map { |dir| Rails.root.join(dir) }
+        )
       end
 
       # Migration files on disk whose version is not recorded on the Pulse
@@ -492,7 +530,7 @@ module RailsPulse
       end
 
       def migrate_command
-        config.connects_to.present? ? "rails db:migrate:rails_pulse" : "rails db:migrate"
+        setup.migrate_command
       end
 
       def days(duration)

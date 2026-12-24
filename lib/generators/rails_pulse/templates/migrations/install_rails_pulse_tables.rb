@@ -1,52 +1,32 @@
-# Generated from Rails Pulse schema - automatically loads current schema definition
+# Creates every Rails Pulse table that does not exist yet. Later schema changes
+# arrive as their own migrations from `rails generate rails_pulse:upgrade`.
+<% if @included_migrations.present? -%>
+#
+# The tables below already include the changes these earlier migrations made,
+# so the upgrade generator does not copy them. Keep the list as it is.
+<% @included_migrations.each do |name| -%>
+# rails_pulse:includes <%= name %>
+<% end -%>
+<% end -%>
 class InstallRailsPulseTables < ActiveRecord::Migration[<%= Rails::VERSION::MAJOR %>.<%= Rails::VERSION::MINOR %>]
   def up
-    # Check if Rails Pulse is already installed
-    if rails_pulse_installed?
-      say "Rails Pulse tables already exist. Skipping installation.", :yellow
-      return
-    end
-
-    # Load and execute the Rails Pulse schema directly
-    # This ensures the migration is always in sync with the schema file
-    schema_file = File.join(::Rails.root.to_s, "db/rails_pulse_schema.rb")
-
-    if File.exist?(schema_file)
-      say "Loading Rails Pulse schema from db/rails_pulse_schema.rb"
-
-      # Load the schema file to define RailsPulse::Schema
-      load schema_file
-
-      # Execute the schema in the context of this migration
-      RailsPulse::Schema.call(connection)
-
-      say "Rails Pulse tables created successfully"
-      say "The schema file db/rails_pulse_schema.rb remains as your single source of truth"
-    else
-      raise "Rails Pulse schema file not found at db/rails_pulse_schema.rb"
-    end
+<%= table_definitions("rails_pulse_schema.rb", "RailsPulse::Schema") %>
   end
 
+<% if @tables_predate_migration -%>
+  # The tables were already here when this migration was added, so a rollback
+  # must not take them and their data with it.
   def down
-    # Rollback: drop all Rails Pulse tables in reverse dependency order
-    say "Dropping Rails Pulse tables..."
-
-    drop_table :rails_pulse_operations if table_exists?(:rails_pulse_operations)
-    drop_table :rails_pulse_job_runs if table_exists?(:rails_pulse_job_runs)
-    drop_table :rails_pulse_jobs if table_exists?(:rails_pulse_jobs)
-    drop_table :rails_pulse_summaries if table_exists?(:rails_pulse_summaries)
-    drop_table :rails_pulse_requests if table_exists?(:rails_pulse_requests)
-    drop_table :rails_pulse_routes if table_exists?(:rails_pulse_routes)
-    drop_table :rails_pulse_queries if table_exists?(:rails_pulse_queries)
-
-    say "Rails Pulse tables dropped successfully"
+    raise ActiveRecord::IrreversibleMigration,
+          "This migration was added to an app that already had the Rails Pulse tables, " \
+          "so it does not drop them. To remove Rails Pulse, drop the rails_pulse_* tables yourself."
   end
-
-  private
-
-  def rails_pulse_installed?
-    # Check if core Rails Pulse tables exist
-    # We check for routes and requests as they are foundational tables
-    table_exists?(:rails_pulse_routes) && table_exists?(:rails_pulse_requests)
+<% else -%>
+  def down
+    # Children before the tables they reference
+<% %w[operations job_runs jobs summaries rollups exception_occurrences exception_groups requests routes queries deployments events].each do |table| -%>
+    drop_table :rails_pulse_<%= table %>, if_exists: true
+<% end -%>
   end
+<% end -%>
 end

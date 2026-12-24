@@ -27,6 +27,16 @@ module RailsPulse
       "rails rails_pulse:migrate_routes  # once, after the route identity migrations"
     ].freeze
 
+    # Tables every version has created. With all of them missing nothing has
+    # been built in the database the models use, which is a different problem
+    # from an upgrade that has not been migrated.
+    CORE_TABLES = %w[rails_pulse_routes rails_pulse_requests].freeze
+
+    NOT_CONNECTED = "config/database.yml has a rails_pulse database, but config.connects_to is not set, so Rails Pulse " \
+                    "is using the primary database and finds no tables there. Set config.connects_to = " \
+                    "{ database: { writing: :rails_pulse, reading: :rails_pulse } } in config/initializers/rails_pulse.rb, " \
+                    "or remove the rails_pulse entry to keep Rails Pulse in the primary database."
+
     # Every table the gem expects. Kept in one place already; reused here so a
     # new table is covered as soon as it is added there.
     REQUIRED_TABLES = RailsPulse::Generators::BaseMethods::RAILS_PULSE_TABLES
@@ -97,10 +107,35 @@ module RailsPulse
           Rails Pulse #{RailsPulse::VERSION} is running against a database that has not been migrated for it.
           Tracking is paused and the dashboard is unavailable until the schema is upgraded. Missing:
           #{lines.join("\n")}
-          To upgrade:
-          #{UPGRADE_INSTRUCTIONS.map { |line| "  #{line}" }.join("\n")}
+          #{remedy}
           (Set config.schema_check_enabled = false to disable this check.)
         MESSAGE
+      end
+
+      # What to do about it, as lines of text. An app whose tables sit in a
+      # database the models are not connected to needs connects_to, not an
+      # upgrade.
+      def remedy
+        return NOT_CONNECTED if not_connected?
+
+        [ "To upgrade:", *upgrade_instructions.map { |line| "  #{line}" } ].join("\n")
+      end
+
+      # UPGRADE_INSTRUCTIONS with the migrate command this app's setup needs
+      def upgrade_instructions
+        command = RailsPulse::Installers::DatabaseSetup.new.migrate_command
+        [ UPGRADE_INSTRUCTIONS.first, command, UPGRADE_INSTRUCTIONS.last ]
+      rescue StandardError
+        UPGRADE_INSTRUCTIONS
+      end
+
+      # True when nothing is in the database the models use and
+      # config/database.yml names a rails_pulse database they are not using.
+      def not_connected?
+        CORE_TABLES.all? { |table| missing[table] == [ :table ] } &&
+          RailsPulse::Installers::DatabaseSetup.new.unconnected_config.present?
+      rescue StandardError
+        false
       end
 
       # The table => [column] map the check enforces.

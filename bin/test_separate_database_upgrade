@@ -7,8 +7,8 @@
 # (RAILS_PULSE_SEPARATE_DATABASE=true, see the dummy initializer), loads an old
 # schema baseline into that database, seeds a route, a request and a SQL
 # operation, and then runs the upgrade a host would: the upgrade generator
-# without --database (it must detect "separate"), db:migrate:rails_pulse,
-# rails_pulse:migrate_routes and rails_pulse:status. Exits 1 on the first
+# without --database (it must detect "separate" and add the install migration),
+# db:migrate:rails_pulse, rails_pulse:migrate_routes and rails_pulse:status. Exits 1 on the first
 # failed step and restores the dummy app's files and database at the end.
 #
 #   DB=sqlite3 bin/test_separate_database_upgrade
@@ -24,7 +24,7 @@ DUMMY = File.join(ROOT, "test", "dummy")
 BASELINES = { "V027" => "v0_2_7", "V031" => "v0_3_1", "V032" => "v0_3_2", "V033" => "v0_3_3" }.freeze
 
 class SeparateDatabaseUpgradeTest
-  BACKED_UP = [ "config/initializers/rails_pulse.rb", "db/rails_pulse_schema.rb" ].freeze
+  BACKED_UP = [ "config/initializers/rails_pulse.rb", "config/database.yml", "db/rails_pulse_schema.rb", "db/rails_pulse_cloud_schema.rb" ].freeze
 
   def initialize
     @baseline = ENV.fetch("BASELINE", "V032")
@@ -71,25 +71,29 @@ class SeparateDatabaseUpgradeTest
         puts "seeded"
       RUBY
     end
-    step("Give the app the schema file a #{@baseline} host would have") do
-      # The upgrade generator decides "installed or not" by checking that every
-      # table in the host's db/rails_pulse_schema.rb required_tables list exists.
-      # A host on this baseline has that release's file, not today's.
+    step("Give the app the table script a #{@baseline} host would have") do
+      # A host on this baseline has that release's script and no install
+      # migration: its database was built by the rake hooks.
       tables = File.read(File.join(ROOT, "test/support/schemas/#{file}.rb")).scan(/create_table :(rails_pulse_\w+)/).flatten.uniq
       File.write(File.join(DUMMY, "db", "rails_pulse_schema.rb"), <<~RUBY)
-        # Stand-in for the schema file shipped with the #{@baseline} release, written by
-        # bin/test_separate_database_upgrade; the upgrade generator reads required_tables.
+        # Stand-in for the table script shipped with the #{@baseline} release, written by
+        # bin/test_separate_database_upgrade.
         RailsPulse::Schema = lambda do |connection|
           required_tables = [ #{tables.map { |t| ":#{t}" }.join(', ')} ]
           required_tables.each { |table| raise "\#{table} missing" unless connection.table_exists?(table) }
         end
       RUBY
     end
-    step("rails generate rails_pulse:upgrade detects the separate database") do
+    step("rails generate rails_pulse:upgrade detects the separate database and adds the install migration") do
       out = rails "generate rails_pulse:upgrade"
       expect(out, "Detected database setup: separate", "the generator must detect the separate database without --database")
+      migrations = Dir.glob(File.join(DUMMY, "db/rails_pulse_migrate/*.rb")).sort
+      raise "the install migration must sort first, got #{File.basename(migrations.first.to_s)}" unless migrations.first.to_s.end_with?("_install_rails_pulse_tables.rb")
+      raise "the table script must be removed" if File.exist?(File.join(DUMMY, "db/rails_pulse_schema.rb"))
+      raise "schema_dump: false must be removed from config/database.yml" if File.read(File.join(DUMMY, "config/database.yml")).include?("schema_dump: false")
     end
     step("db:migrate:rails_pulse") { rails "db:migrate:rails_pulse" }
+    step("A second db:migrate:rails_pulse finds nothing to run") { rails "db:migrate:rails_pulse" }
     step("rails_pulse:migrate_routes") { rails "rails_pulse:migrate_routes" }
     step("rails_pulse:status exits 0 with the schema current and routes backfilled") do
       out = rails "rails_pulse:status"
@@ -141,15 +145,17 @@ class SeparateDatabaseUpgradeTest
   end
 
   def back_up
-    BACKED_UP.each do |file|
+    install_migrations = Dir.glob("db/migrate/*install_rails_pulse*.rb", base: DUMMY)
+    (BACKED_UP + install_migrations).each do |file|
       path = File.join(DUMMY, file)
       @originals[file] = File.read(path) if File.exist?(path)
     end
     @had_migrate_dir = Dir.exist?(File.join(DUMMY, "db", "rails_pulse_migrate"))
   end
 
-  # The generator syncs the initializer and refreshes the schema file, copies
-  # migrations into db/rails_pulse_migrate, and the databases are left holding
+  # The generator syncs the initializer, takes schema_dump: false out of
+  # config/database.yml, rewrites the install migrations in db/migrate, removes
+  # the table script and writes migrations into db/rails_pulse_migrate, and the databases are left holding
   # an upgraded baseline: put all of it back the way rake test expects.
   def restore
     @originals.each { |file, content| File.write(File.join(DUMMY, file), content) }

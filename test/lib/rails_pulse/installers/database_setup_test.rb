@@ -1,0 +1,104 @@
+require "test_helper"
+require "tmpdir"
+
+class DatabaseSetupTest < ActiveSupport::TestCase
+  setup do
+    @root = Dir.mktmpdir("database_setup_test")
+    @setup = RailsPulse::Installers::DatabaseSetup.new(root: @root)
+  end
+
+  teardown do
+    FileUtils.rm_rf(@root)
+  end
+
+  # Single Database Tests
+
+  test "without connects_to the models use the primary database and db/migrate" do
+    RailsPulse.configuration.stubs(:connects_to).returns(nil)
+
+    assert_not @setup.separate?
+    assert_equal "db/migrate", @setup.migrations_dir
+    assert_equal "rails db:migrate", @setup.migrate_command
+    assert_not @setup.schema_dump_disabled?
+    assert_not @setup.migrations_paths_missing?
+  end
+
+  test "a rails_pulse database the models are not connected to is reported" do
+    RailsPulse.configuration.stubs(:connects_to).returns(nil)
+    entry = pulse_config
+    ActiveRecord::Base.configurations.stubs(:configs_for).with(env_name: Rails.env, name: "rails_pulse").returns(entry)
+
+    assert_equal entry, @setup.unconnected_config
+  end
+
+  # Separate Database Tests
+
+  test "with connects_to everything follows the database the models use" do
+    connect_to pulse_config("metrics", "migrations_paths" => "db/metrics_migrate")
+
+    assert_predicate @setup, :separate?
+    assert_equal "metrics", @setup.name
+    assert_equal "db/metrics_migrate", @setup.migrations_dir
+    assert_equal "rails db:migrate:metrics", @setup.migrate_command
+    assert_nil @setup.unconnected_config
+  end
+
+  test "an absolute migrations path is given relative to the app" do
+    connect_to pulse_config("rails_pulse", "migrations_paths" => [ Rails.root.join("db/rails_pulse_migrate").to_s ])
+
+    assert_equal "db/rails_pulse_migrate", @setup.migrations_dir
+  end
+
+  test "a separate database with no migrations_paths is flagged" do
+    connect_to pulse_config("rails_pulse", "migrations_paths" => nil)
+
+    assert_predicate @setup, :migrations_paths_missing?
+    assert_equal "db/migrate", @setup.migrations_dir
+  end
+
+  test "schema_dump false on the models' database is reported" do
+    connect_to pulse_config("rails_pulse", "schema_dump" => false)
+
+    assert_predicate @setup, :schema_dump_disabled?
+  end
+
+  # Install Migration Tests
+
+  test "finds the install migration in the folder Rails migrates the database from" do
+    connect_to pulse_config
+
+    assert_not @setup.install_migration?
+
+    FileUtils.mkdir_p(File.join(@root, "db/rails_pulse_migrate"))
+    File.write(File.join(@root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+
+    assert_predicate @setup, :install_migration?
+    assert_not @setup.install_migration?("db/migrate")
+  end
+
+  # Command Tests
+
+  test "the command that builds a new database avoids db:prepare on Rails 7.2" do
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_equal "rails db:create db:migrate", @setup.prepare_command
+
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+
+    assert_equal "rails db:prepare", @setup.prepare_command
+  end
+
+  private
+
+  def pulse_config(name = "rails_pulse", settings = {})
+    ActiveRecord::DatabaseConfigurations::HashConfig.new(
+      Rails.env, name,
+      { "adapter" => "sqlite3", "database" => "pulse", "migrations_paths" => "db/rails_pulse_migrate" }.merge(settings)
+    )
+  end
+
+  def connect_to(db_config)
+    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: db_config.name.to_sym })
+    RailsPulse::ApplicationRecord.stubs(:connection_db_config).returns(db_config)
+  end
+end

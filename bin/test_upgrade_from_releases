@@ -1,0 +1,300 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Upgrade smoke test from released versions.
+#
+# For each released version and database layout it writes a temporary host app,
+# installs that release from rubygems.org with the release's own generator and
+# instructions, stores a row, then switches the app to this checkout and does
+# what a user does: runs rails_pulse:status, runs the upgrade generator and
+# follows the steps it prints. It then checks that nothing is left to do, the
+# row survived, a second upgrade changes nothing, a production database that
+# only receives the committed files catches up with db:prepare, and new
+# environments build from Rails' schema dump and from the migrations alone with
+# the same tables a new install has.
+#
+#   bin/test_upgrade_from_releases
+#   DB=postgresql bin/test_upgrade_from_releases        # POSTGRES_* env as for rake test
+#   VERSIONS="0.4.2 0.5.0" LAYOUTS=separate bin/test_upgrade_from_releases
+#   LOG_DIR=tmp/upgrade_logs bin/test_upgrade_from_releases   # keep every command's output
+#
+# Needs network access for bundle install. Set BUNDLE_PATH to keep the old
+# releases out of your gem home.
+
+require "tmpdir"
+require_relative "../test/support/rails_pulse_console"
+require_relative "../test/support/temporary_host_app"
+
+ROOT = File.expand_path("..", __dir__)
+
+class ReleaseUpgradeTest
+  # A version, or several joined by ">" to upgrade through each release's own
+  # generator on the way: before 0.5.1 that left copies with the gem's
+  # timestamps, older than the app's install migration.
+  DEFAULT_VERSIONS = %w[0.2.7 0.3.3 0.4.2 0.5.0 0.4.0>0.5.0].freeze
+  # Releases from this one on told separate-database users to set schema_dump: false
+  # and to uncomment config.connects_to.
+  SCHEMA_DUMP_FALSE_SINCE = Gem::Version.new("0.4.0")
+
+  def initialize
+    @db = ENV.fetch("DB", "sqlite3")
+    @versions = ENV.fetch("VERSIONS", DEFAULT_VERSIONS.join(" ")).split
+    # unconnected: a rails_pulse database in config/database.yml and no
+    # config.connects_to, which is what following the separate-database
+    # instructions before 0.4.0 produced. The tables are in the primary.
+    @layouts = ENV.fetch("LAYOUTS", "single separate unconnected").split.map(&:to_sym)
+    @rails = ENV["RAILS_VERSION"] || locked_rails_version
+    @failures = []
+    @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def run
+    puts
+    puts RailsPulseConsole.rule("RAILS PULSE", RailsPulseConsole.dim("upgrade from releases · #{@db} · rails #{@rails}"))
+
+    @layouts.each do |layout|
+      @new_install_schema = nil
+      puts
+      in_temporary_app(layout == :unconnected ? :single : layout, "new") { new_install_steps }
+      @versions.each do |version|
+        next if layout == :unconnected && Gem::Version.new(version.split(">").first) >= SCHEMA_DUMP_FALSE_SINCE
+
+        puts
+        in_temporary_app(layout, version) { upgrade_steps(version) }
+      end
+    end
+  ensure
+    finish
+  end
+
+  private
+
+  def locked_rails_version
+    lockfile = "#{ENV.fetch("BUNDLE_GEMFILE", File.join(ROOT, "Gemfile"))}.lock"
+    File.read(lockfile)[/^    rails \((\d[\w.]*)\)$/, 1] or abort "No rails version in #{lockfile}; set RAILS_VERSION"
+  end
+
+  def in_temporary_app(layout, version)
+    Dir.mktmpdir("rails_pulse_upgrade") do |dir|
+      @label = "#{layout} #{version}"
+      @separate = layout != :single
+      @connected = layout == :separate
+      log = ENV["LOG_DIR"] && File.open(File.join(FileUtils.mkdir_p(ENV["LOG_DIR"]).first, "#{@db}_#{layout}_#{version.tr('>', '-')}.log"), "w")
+      @app = TemporaryHostApp.new(path: dir, db: @db, layout: @separate ? :separate : :single,
+                                  databases: "rp_upgrade_#{layout}_#{version.delete('.>')}", log: log)
+      yield
+    rescue StopIteration
+      # a step already reported the failure; go on to the next app
+    ensure
+      begin
+        @app.drop_databases if @app.exist?("config/database.yml")
+      rescue TemporaryHostApp::CommandFailed
+        nil
+      end
+      log&.close
+    end
+  end
+
+  # What every upgraded app is compared with.
+  def new_install_steps
+    step("installs this checkout by following the generator's steps") do
+      @app.write_skeleton
+      @app.write_database_yml(pulse: false)
+      @app.bundle(rails: @rails, rails_pulse: { path: ROOT })
+      out = @app.rails "generate rails_pulse:install#{' --database=separate' if @app.layout == :separate}"
+      if @app.layout == :separate
+        expect(@app.rails_failing("db:prepare"), "rails_pulse", "Rails did not name the missing rails_pulse database")
+        @app.write_database_yml
+      end
+      follow(out)
+      expect_nothing_to_do("development")
+      @new_install_schema = @app.pulse_schema("development")
+    end
+  end
+
+  def upgrade_steps(versions)
+    version, *hops = versions.split(">")
+    release = Gem::Version.new(version)
+    step("installs #{version} the way that release said to") do
+      @app.write_skeleton
+      settings = @separate && release >= SCHEMA_DUMP_FALSE_SINCE ? [ "schema_dump: false" ] : []
+      @app.write_database_yml(pulse_settings: settings)
+      @app.bundle(rails: @rails, rails_pulse: { version: version })
+      @app.rails "generate rails_pulse:install#{' --database=separate' if @separate}"
+      connect_models if @connected
+      %w[development production].each do |environment|
+        build_with_release(environment)
+        store_route(environment)
+      end
+    end
+    hops.each do |hop|
+      step("upgrades to #{hop} with that release's generator") do
+        @app.bundle(rails: @rails, rails_pulse: { version: hop })
+        follow(@app.rails("generate rails_pulse:upgrade"))
+        @app.rails "db:migrate", "production"
+        @app.try_rails "rails_pulse:migrate_routes", "production"
+        %w[development production].each { |environment| expect_route_kept(environment) }
+      end
+    end
+    step("with the gem updated and nothing else done, the app boots and status says what to run") do
+      @app.bundle(rails: @rails, rails_pulse: { path: ROOT })
+      @app.runner("development", 'puts "booted"')
+      out = @app.rails_failing("rails_pulse:status")
+      expect(out, "rails generate rails_pulse:upgrade", "status does not name the upgrade generator")
+      @app.rails "db:prepare"
+      expect_route_kept("development")
+    end
+    step("the upgrade generator's printed steps bring the app up to date") do
+      follow(@app.rails("generate rails_pulse:upgrade"))
+      expect_nothing_to_do("development")
+      expect_route_kept("development")
+    end
+    step("the upgraded database has the same tables as a new install") do
+      expect_same_schema(@app.pulse_schema("development"), "upgraded in place")
+    end
+    step("a second upgrade changes nothing") do
+      files = @app.glob("{db,config}/**/*").to_h { |file| [ file, File.file?(file) ? File.read(file) : nil ] }
+      out = @app.rails "generate rails_pulse:upgrade"
+      expect(out, "up to date", "the second upgrade did not say the app is up to date")
+      after = @app.glob("{db,config}/**/*").to_h { |file| [ file, File.file?(file) ? File.read(file) : nil ] }
+      changed = (files.keys | after.keys).reject { |file| files[file] == after[file] || file.include?("/storage/") || file.end_with?(".sqlite3") }
+      raise "the second upgrade changed #{changed.join(', ')}" if changed.any?
+    end
+    step("a production database that only gets the committed files catches up with db:prepare") do
+      @app.rails "db:prepare", "production"
+      out, = @app.try_rails("rails_pulse:status", "production")
+      follow(out, "production")
+      expect_nothing_to_do("production")
+      expect_route_kept("production")
+      expect_same_schema(@app.pulse_schema("production"), "production")
+    end
+    step("new development and test databases build from Rails' schema dump") do
+      @app.drop_databases(environments: %w[development test])
+      @app.rails "db:prepare"
+      expect_nothing_to_do("development")
+      %w[development test].each { |environment| expect_same_schema(@app.pulse_schema(environment), "#{environment} from the dump") }
+    end
+    step("db:setup, db:reset and db:test:prepare leave the Rails Pulse tables in place") do
+      @app.drop_databases(environments: %w[development test])
+      @app.rails "db:setup"
+      expect_same_schema(@app.pulse_schema("development"), "development after db:setup")
+      @app.rails "db:reset"
+      expect_same_schema(@app.pulse_schema("development"), "development after db:reset")
+      @app.rails "db:test:prepare"
+      expect_same_schema(@app.pulse_schema("test"), "test after db:test:prepare")
+    end
+    step("new databases build from the migrations alone") do
+      @app.drop_databases(dumps: true, environments: %w[development test])
+      @app.rails "db:prepare"
+      expect_nothing_to_do("development")
+      %w[development test].each { |environment| expect_same_schema(@app.pulse_schema(environment), "#{environment} from the migrations") }
+    end
+  end
+
+  # Does what the output tells the user to do: each numbered "Run: rails ..."
+  # step, and taking schema_dump: false out of config/database.yml.
+  def follow(output, environment = "development")
+    if output.match?(/remove schema_dump: false/i)
+      @app.write "config/database.yml", @app.read("config/database.yml").lines.grep_v(/schema_dump: false/).join
+    end
+    commands = output.scan(/Run(?: pending migrations)?: (rails [\w:]+(?: \w+:[\w:]+)*(?: && rails [\w:]+)*)/).flatten.flat_map { |line| line.split(" && ") }
+    commands.uniq.reject { |command| command.include?("generate") }.each do |command|
+      @app.rails command.delete_prefix("rails "), environment
+    end
+  end
+
+  # Releases from 0.4.0 to 0.5.0 told separate-database apps to set
+  # schema_dump: false, and Rails 7.2's db:prepare raises on a new database
+  # with no dump path. An app on 7.2 got its tables from the release's own
+  # load task instead.
+  def build_with_release(environment)
+    return @app.rails("db:migrate", environment) unless @separate
+
+    @app.rails("db:prepare", environment)
+  rescue TemporaryHostApp::CommandFailed
+    raise unless Gem::Version.new(@rails) < Gem::Version.new("8.0")
+
+    @app.rails("db:create", environment)
+    @app.rails("db:schema:load_rails_pulse", environment)
+  end
+
+  def connect_models
+    initializer = @app.read("config/initializers/rails_pulse.rb")
+    @app.write "config/initializers/rails_pulse.rb", initializer + <<~RUBY
+
+      RailsPulse.configure do |config|
+        config.connects_to = { database: { writing: :rails_pulse, reading: :rails_pulse } }
+      end
+    RUBY
+  end
+
+  # Raw SQL: the columns the models expect are not all there in an old release.
+  def store_route(environment)
+    @app.runner(environment, <<~'RUBY')
+      connection = RailsPulse::ApplicationRecord.connection
+      now = connection.quote(Time.current)
+      values = { "path" => "'/kept'", "created_at" => now, "updated_at" => now, "method" => "'GET'", "http_methods" => %('["GET"]') }
+      values = values.slice(*connection.columns(:rails_pulse_routes).map(&:name))
+      connection.execute("INSERT INTO rails_pulse_routes (#{values.keys.join(', ')}) VALUES (#{values.values.join(', ')})")
+    RUBY
+  end
+
+  def expect_route_kept(environment)
+    out = @app.runner(environment, <<~'RUBY')
+      puts "kept=#{RailsPulse::ApplicationRecord.connection.select_value("SELECT COUNT(*) FROM rails_pulse_routes WHERE path = '/kept'")}"
+    RUBY
+    raise "#{environment}: the stored route was lost:\n#{out}" unless out.include?("kept=1")
+  end
+
+  def expect_nothing_to_do(environment)
+    out = @app.rails "rails_pulse:status", environment
+    expect(out, "Migrations: none pending", "#{environment}: status reports migration work")
+    expect(out, "Schema:     up to date", "#{environment}: status reports the schema as behind")
+  end
+
+  def expect_same_schema(schema, what)
+    return if schema == @new_install_schema
+
+    raise "#{what}: tables differ from a new install\n#{schema_difference(schema)}"
+  end
+
+  def schema_difference(schema)
+    ours = eval(schema.delete_prefix("SCHEMA=")).to_h { |table, *rest| [ table, rest ] } # rubocop:disable Security/Eval
+    theirs = eval(@new_install_schema.to_s.delete_prefix("SCHEMA=")).to_h { |table, *rest| [ table, rest ] } # rubocop:disable Security/Eval
+    (ours.keys | theirs.keys).sort.filter_map { |table|
+      next if ours[table] == theirs[table]
+      next "  #{table}: only in #{ours[table] ? 'this database' : 'a new install'}" unless ours[table] && theirs[table]
+
+      parts = %w[columns indexes foreign_keys].each_with_index.filter_map do |part, index|
+        here = ours[table][index] - theirs[table][index]
+        there = theirs[table][index] - ours[table][index]
+        "    #{part}: here #{here.inspect} / new install #{there.inspect}" if here.any? || there.any?
+      end
+      "  #{table}\n#{parts.join("\n")}"
+    }.join("\n")
+  end
+
+  def expect(output, text, message)
+    raise "#{message}:\n#{output}" unless output.include?(text)
+  end
+
+  def step(label)
+    yield
+    puts RailsPulseConsole.line(:ok, "#{@label}: #{label}")
+  rescue => e
+    @failures << "#{@label}: #{label}"
+    puts RailsPulseConsole.line(:fail, "#{@label}: #{label}")
+    e.message.lines.first(30).each { |line| puts "        #{RailsPulseConsole.paint(line.chomp, :red)}" }
+    raise StopIteration
+  end
+
+  def finish
+    puts
+    left, colour = @failures.empty? ? [ "PASS", :green ] : [ "FAIL", :red ]
+    puts RailsPulseConsole.rule(left, RailsPulseConsole.duration(Process.clock_gettime(Process::CLOCK_MONOTONIC) - @started), color: colour)
+    puts
+    exit(1) if @failures.any?
+  end
+end
+
+ReleaseUpgradeTest.new.run
