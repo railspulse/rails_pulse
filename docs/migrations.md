@@ -31,6 +31,12 @@ The Cloud tables (`rails_pulse_cloud_installations`, `rails_pulse_cloud_batches`
 
 The upgrade generator refreshes the host's copy when it has one and never adds it. A separate-database `db:prepare` loads it after the main schema when it is present. To change a Cloud table: edit both schema files, then write the incremental migration in `db/rails_pulse_migrate/` as usual, with a `table_exists?(:rails_pulse_cloud_…)` guard so it is a no-op where Cloud was never installed. Do not add Cloud tables to `RAILS_PULSE_TABLES` or `SENTINEL_COLUMNS`: the schema check would pause tracking on installs that do not use Cloud. The dummy app carries both schema files (`rake sync_test_schema`) and an install migration for each.
 
+## What a fresh install covers
+
+On a fresh single-database install, the generator lists the bundled incremental migrations in `# rails_pulse:includes` comments in the install migration. Keep those lines with the migration. Both `rails_pulse:status` and `rails_pulse:upgrade` count those names as covered when checking which files to copy. The list stays fixed when an upgrade replaces the schema file, so a later data or index migration still shows up even if its timestamp is older than the install.
+
+Rails still decides which files on disk have run. Older installs without the list, conversions from an existing schema and separate databases keep the filename check.
+
 ## Rules inside a migration
 
 - **Never use model classes in `up` for data changes.** `Model.where(…).update_all` checks out a connection from the model's pool; on a separate-database SQLite host that pool cannot see DDL from the migration's own transaction and the migration rolls back. Use `execute(<<~SQL)`.
