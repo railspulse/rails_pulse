@@ -192,9 +192,20 @@ module RailsPulse
 
           card = RailsPulse::Routes::Cards::ErrorRates.new(period: 7).to_metric_card
 
-          assert_equal "5.0% of requests", card[:summary]
-          assert_equal "5 errors", card[:period_stat]
+          assert_equal "2.0% of requests", card[:summary]
+          assert_equal "2 5xx · 3 4xx", card[:period_stat]
           assert_equal "trending-down", card[:trend_icon]
+        end
+
+        test "4xx responses stay out of the headline rate and its sparkline" do
+          RailsPulse::Summary.delete_all
+          create_day_summary(rails_pulse_routes(:api_users), 2.days.ago.beginning_of_day, count: 100, error_count: 0, status_4xx: 40)
+
+          card = RailsPulse::Routes::Cards::ErrorRates.new(period: 7).to_metric_card
+
+          assert_equal "0.0% of requests", card[:summary]
+          assert_equal "0 5xx · 40 4xx", card[:period_stat]
+          assert card[:chart_data].values.all? { |point| point[:value].zero? }
         end
 
         private

@@ -12,12 +12,14 @@ module RailsPulse
 
           metrics = base_query.select(
             window_sql("SUM(CASE WHEN period_start >= :current_start THEN count ELSE 0 END) AS current_count"),
-            window_sql("SUM(CASE WHEN period_start >= :current_start THEN error_count + status_4xx ELSE 0 END) AS current_total_errors"),
-            window_sql("SUM(CASE WHEN period_start >= :range_start AND period_start < :current_start THEN error_count + status_4xx ELSE 0 END) AS previous_total_errors")
+            window_sql("SUM(CASE WHEN period_start >= :current_start THEN error_count ELSE 0 END) AS current_total_errors"),
+            window_sql("SUM(CASE WHEN period_start >= :current_start THEN status_4xx ELSE 0 END) AS current_client_errors"),
+            window_sql("SUM(CASE WHEN period_start >= :range_start AND period_start < :current_start THEN error_count ELSE 0 END) AS previous_total_errors")
           ).take
 
           current_count = metrics&.current_count.to_i
           current_total = metrics&.current_total_errors.to_i
+          current_client = metrics&.current_client_errors.to_i
           previous_total = metrics&.previous_total_errors.to_i
 
           has_data = current_count > 0
@@ -30,12 +32,10 @@ module RailsPulse
             trend_icon, trend_amount = has_data ? trend_for(current_total, previous_total) : [ "move-right", "—" ]
           end
 
-          # Build sparkline data as error rate (%) per period
           sparkline_query = build_sparkline_query("RailsPulse::Route")
           grouped_counts = group_sparkline_by_period(sparkline_query, :count)
           grouped_errors = group_sparkline_by_period(sparkline_query, :error_count)
-          grouped_4xx    = group_sparkline_by_period(sparkline_query, :status_4xx)
-          sparkline_data = sparkline_from_error_rates(grouped_errors, grouped_4xx, grouped_counts)
+          sparkline_data = sparkline_from_error_rates(grouped_errors, grouped_counts)
 
           total_rate = has_data ? (current_total.to_f / current_count * 100).round(2) : 0
           summary = has_data ? "#{total_rate}% of requests" : "—"
@@ -51,17 +51,17 @@ module RailsPulse
             trend_icon: trend_icon,
             trend_amount: trend_amount,
             trend_text: trend_caption || (show_trend? ? comparison_period_text : nil),
-            period_stat: has_data ? "#{format_number(current_total)} errors" : period_date_range,
+            period_stat: has_data ? "#{format_number(current_total)} 5xx · #{format_number(current_client)} 4xx" : period_date_range,
             help_heading: "Error Rates",
-            help_text: "Combined 5xx and 4xx error rate over the selected range. 5xx server errors indicate bugs or infrastructure issues. 4xx client errors may indicate broken API consumers or deprecated endpoints."
+            help_text: "Share of requests that ended in a 5xx server error over the selected range, the same definition Needs Attention and the baseline trend use. 4xx client errors are counted beside it: a 401 auth challenge, a 404 from a scanner or a 422 validation failure is often expected, while a jump in 4xx can still point to broken API consumers or deprecated endpoints."
           }
         end
 
         private
 
-        def sparkline_from_error_rates(errors_by_period, client_errors_by_period, counts_by_period)
+        def sparkline_from_error_rates(errors_by_period, counts_by_period)
           rates = counts_by_period.each_with_object({}) do |(period, total), hash|
-            errors = errors_by_period[period].to_f + client_errors_by_period[period].to_f
+            errors = errors_by_period[period].to_f
             hash[period] = total.to_f.zero? ? 0.0 : (errors / total.to_f * 100).round(2)
           end
           sparkline_from(rates)

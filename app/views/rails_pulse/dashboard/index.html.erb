@@ -155,8 +155,13 @@
       chart_id: "throughput_and_errors_chart",
       color: RailsPulse::ChartColors::DEFAULT %>
       <%= render "rails_pulse/dashboard/series_toggle",
-      label: "Errors",
-      series_name: "Errors",
+      label: "4xx",
+      series_name: "4xx Errors",
+      chart_id: "throughput_and_errors_chart",
+      color: RailsPulse::ChartColors::P95 %>
+      <%= render "rails_pulse/dashboard/series_toggle",
+      label: "5xx",
+      series_name: "5xx Errors",
       chart_id: "throughput_and_errors_chart",
       color: "#dc2626" %>
     <% end %>
@@ -165,7 +170,7 @@
     title: "Throughput & Errors",
     help_title: "Throughput & Errors",
     help_text:
-      "Daily request volume with errors overlaid. The red bar shows error count on top of total requests. Monitor both metrics together to identify traffic spikes, error rate patterns, and capacity planning needs.",
+      "Daily request volume with errors overlaid. Red bars are 5xx server errors; amber bars stacked under them are 4xx client errors. Monitor both metrics together to identify traffic spikes, error rate patterns, and capacity planning needs.",
     link_url: routes_path(chart_type: "request_rate"),
     chart_data: @throughput_and_errors_chart_data,
     chart_type: "bar",

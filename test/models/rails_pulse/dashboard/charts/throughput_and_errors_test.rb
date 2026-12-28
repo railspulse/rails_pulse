@@ -34,12 +34,12 @@ module RailsPulse
           assert_includes result.keys, :series
         end
 
-        test "returns two series" do
+        test "returns requests, 4xx and 5xx series" do
           create_route_day_summary(rails_pulse_routes(:api_users), 1.day.ago, count: 100, error_count: 5)
 
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new.to_chart_data
 
-          assert_equal 2, result[:series].length
+          assert_equal 3, result[:series].length
         end
 
         test "first series is named Requests with bar type" do
@@ -52,14 +52,14 @@ module RailsPulse
           assert_equal "bar", requests_series[:type]
         end
 
-        test "second series is named Errors with bar type" do
+        test "error series are 4xx and 5xx bars stacked together" do
           create_route_day_summary(rails_pulse_routes(:api_users), 1.day.ago, count: 100, error_count: 5)
 
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new.to_chart_data
-          errors_series = result[:series][1]
 
-          assert_equal "Errors", errors_series[:name]
-          assert_equal "bar", errors_series[:type]
+          assert_equal [ "4xx Errors", "5xx Errors" ], result[:series][1..].map { |series| series[:name] }
+          assert_equal [ "bar", "bar" ], result[:series][1..].map { |series| series[:type] }
+          assert_equal [ "errors", "errors" ], result[:series][1..].map { |series| series[:stack] }
         end
 
         test "labels count matches period days plus today" do
@@ -87,7 +87,7 @@ module RailsPulse
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7).to_chart_data
           yesterday_index = result[:labels].index(1.day.ago.to_date.strftime("%b %-d"))
 
-          assert_equal 10, result[:series][1][:data][yesterday_index]
+          assert_equal 10, result[:series][2][:data][yesterday_index]
         end
 
         test "fills zero for days with no data" do
@@ -97,7 +97,7 @@ module RailsPulse
           five_days_ago_index = result[:labels].index(5.days.ago.to_date.strftime("%b %-d"))
 
           assert_equal 0, result[:series][0][:data][five_days_ago_index]
-          assert_equal 0, result[:series][1][:data][five_days_ago_index]
+          assert_equal 0, result[:series][2][:data][five_days_ago_index]
         end
 
         # Multi-day Aggregation Tests
@@ -119,7 +119,7 @@ module RailsPulse
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7).to_chart_data
           yesterday_index = result[:labels].index(1.day.ago.to_date.strftime("%b %-d"))
 
-          assert_equal 8, result[:series][1][:data][yesterday_index]
+          assert_equal 8, result[:series][2][:data][yesterday_index]
         end
 
         test "tracks data across multiple days independently" do
@@ -195,16 +195,17 @@ module RailsPulse
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7).to_chart_data
           yesterday_index = result[:labels].index(1.day.ago.to_date.strftime("%b %-d"))
 
-          assert_equal 0, result[:series][1][:data][yesterday_index]
+          assert_equal 0, result[:series][2][:data][yesterday_index]
         end
 
-        test "includes 4xx errors in the Errors series" do
+        test "counts 4xx and 5xx in separate series" do
           create_route_day_summary(rails_pulse_routes(:api_users), 1.day.ago, count: 200, error_count: 5, status_4xx: 3)
 
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7).to_chart_data
           yesterday_index = result[:labels].index(1.day.ago.to_date.strftime("%b %-d"))
 
-          assert_equal 8, result[:series][1][:data][yesterday_index]  # 5xx (5) + 4xx (3) = 8
+          assert_equal 3, result[:series][1][:data][yesterday_index]
+          assert_equal 5, result[:series][2][:data][yesterday_index]
         end
 
         test "shows zero errors when both error_count and status_4xx are zero" do
@@ -213,7 +214,7 @@ module RailsPulse
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7).to_chart_data
           yesterday_index = result[:labels].index(1.day.ago.to_date.strftime("%b %-d"))
 
-          assert_equal 0, result[:series][1][:data][yesterday_index]
+          assert_equal 0, result[:series][2][:data][yesterday_index]
         end
 
         test "works with 30-day period" do
@@ -250,12 +251,12 @@ module RailsPulse
           refute_includes result.keys, :labels
         end
 
-        test "hourly mode returns two series" do
+        test "hourly mode returns requests, 4xx and 5xx series" do
           create_route_hour_summary(rails_pulse_routes(:api_users), 1.hour.ago, count: 50, error_count: 2)
 
           result = RailsPulse::Dashboard::Charts::ThroughputAndErrors.new(period: 7, period_type: "hour").to_chart_data
 
-          assert_equal 2, result[:series].length
+          assert_equal 3, result[:series].length
         end
 
         test "hourly mode series data contains [timestamp_ms, value] pairs" do

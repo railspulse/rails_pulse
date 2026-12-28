@@ -38,7 +38,8 @@ module RailsPulse
               time_key = summary.period_start.beginning_of_hour
               hourly_data[time_key] = {
                 requests: summary.total_count || 0,
-                errors: (summary.total_5xx || 0) + (summary.total_4xx || 0)
+                server_errors: summary.total_5xx || 0,
+                client_errors: summary.total_4xx || 0
               }
             end
 
@@ -54,9 +55,20 @@ module RailsPulse
                 z: 1
               },
               {
-                name: "Errors",
-                data: time_range.map { |time| [ time.to_i * 1000, hourly_data[time]&.[](:errors) || 0 ] },
+                name: "4xx Errors",
+                data: time_range.map { |time| [ time.to_i * 1000, hourly_data[time]&.[](:client_errors) || 0 ] },
                 type: "bar",
+                stack: "errors",
+                color: RailsPulse::ChartColors::P95,
+                itemStyle: { borderRadius: [ 0, 0, 0, 0 ] },
+                barGap: "-100%",
+                z: 2
+              },
+              {
+                name: "5xx Errors",
+                data: time_range.map { |time| [ time.to_i * 1000, hourly_data[time]&.[](:server_errors) || 0 ] },
+                type: "bar",
+                stack: "errors",
                 color: "#dc2626",
                 itemStyle: { borderRadius: [ 5, 5, 0, 0 ] },
                 barGap: "-100%",
@@ -92,7 +104,8 @@ module RailsPulse
               date = summary.period_start.to_date
               daily_data[date] = {
                 requests: summary.total_count || 0,
-                errors: (summary.total_5xx || 0) + (summary.total_4xx || 0)
+                server_errors: summary.total_5xx || 0,
+                client_errors: summary.total_4xx || 0
               }
             end
 
@@ -108,9 +121,20 @@ module RailsPulse
                 z: 1
               },
               {
-                name: "Errors",
-                data: date_range.map { |date| daily_data[date]&.[](:errors) || 0 },
+                name: "4xx Errors",
+                data: date_range.map { |date| daily_data[date]&.[](:client_errors) || 0 },
                 type: "bar",
+                stack: "errors",
+                color: RailsPulse::ChartColors::P95,
+                itemStyle: { borderRadius: [ 0, 0, 0, 0 ] },
+                barGap: "-100%",
+                z: 2
+              },
+              {
+                name: "5xx Errors",
+                data: date_range.map { |date| daily_data[date]&.[](:server_errors) || 0 },
+                type: "bar",
+                stack: "errors",
                 color: "#dc2626",
                 itemStyle: { borderRadius: [ 5, 5, 0, 0 ] },
                 barGap: "-100%",
