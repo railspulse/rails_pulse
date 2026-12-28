@@ -81,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sorting a table while its chart is zoomed now keeps the zoomed range, instead of showing an empty table.
 - A table or operation detail that fails to load, including after a session expires, now shows an error explaining what went wrong with a Retry button, instead of stale or blank content.
 
+### Security
+
+- Rails Pulse no longer installs with Ransack versions whose sort links allow reflected XSS and open redirects (GHSA-58rx-96gf-w92x), which the dashboard's sortable tables use. Apps locked to Ransack 4.0 to 4.4.3, 5.0.0 to 5.0.2 or 6.0.0 need to move to 4.4.4, 5.0.3, 6.0.1 or later in the same series: `bundle update rails_pulse ransack`.
+
 ## [0.5.1.pre.3] - 2026-10-29
 
 ### Added

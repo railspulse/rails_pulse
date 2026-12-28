@@ -11,7 +11,7 @@ gem "dotenv-rails", groups: [ :development, :test ]
 # Load the local Rails Pulse gem
 gem "rails_pulse", path: "../.."
 
-gem "puma", "7.2.1"
+gem "puma", "8.2.1"
 
 group :development, :test do
   gem "pry-byebug"
