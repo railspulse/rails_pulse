@@ -15,8 +15,10 @@ module RailsPulse
         @root = Pathname(root)
       end
 
+      # config.connects_to alone does not make the database separate: an app
+      # with a read replica points it at its own primary database.
       def separate?
-        RailsPulse.connects_to.present?
+        RailsPulse.connects_to.present? && name != ActiveRecord::Base.connection_db_config.name
       end
 
       def db_config
@@ -56,6 +58,25 @@ module RailsPulse
         Rails.gem_version >= Gem::Version.new("8.0") ? "rails db:prepare" : "rails db:create db:migrate"
       end
 
+      # Creates the tables where none exist yet. A separate database installed
+      # before 0.5.1 has no install migration: a hook on db:prepare builds it from
+      # the table script. Rails 7.2 cannot use db:prepare there (schema_dump:
+      # false leaves it no dump path), so the script's own task is named instead.
+      def create_tables_command
+        return migrate_command unless separate?
+        return prepare_command if install_migration? || Rails.gem_version >= Gem::Version.new("8.0")
+
+        "rails db:create db:schema:load_rails_pulse db:migrate"
+      end
+
+      # Whether db/rails_pulse_schema.rb is the table script an earlier version
+      # copied into the app. Rails writes a separate database's dump to the same
+      # path, so the content decides.
+      def table_script?
+        path = @root.join("db/rails_pulse_schema.rb")
+        path.exist? && path.read.include?("RailsPulse::Schema")
+      end
+
       # While set, Rails keeps no schema dump for the database, so db:setup,
       # db:schema:load and db:test:prepare leave it without tables.
       def schema_dump_disabled?
@@ -75,7 +96,7 @@ module RailsPulse
       # A database the install instructions name in config/database.yml that
       # the models are not connected to, because config.connects_to is unset.
       def unconnected_config
-        return if separate?
+        return if RailsPulse.connects_to.present?
 
         ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name: CONVENTIONAL_NAME)
       end

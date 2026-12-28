@@ -198,6 +198,25 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_match(/tables have not been created\. Run: rails db:migrate/, @output.string)
   end
 
+  test "missing tables on an earlier separate install point at creating them" do
+    assume_clean_install
+    assume_separate_database(install_migration: false)
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:table_script?).returns(true)
+    RailsPulse::SchemaCheck.stubs(:missing).returns(RailsPulse::SchemaCheck::REQUIRED_TABLES.index_with { [ :table ] })
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_not report
+    assert_includes @output.string, "tables have not been created. Run: rails db:create db:schema:load_rails_pulse db:migrate\n"
+  end
+
+  test "connects_to naming the primary database needs no migrations_paths" do
+    assume_clean_install
+    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: :primary, reading: :primary_replica })
+
+    assert report
+    assert_no_match(/migrations_paths|separate Pulse database/, @output.string)
+  end
+
   test "an outstanding route backfill is reported" do
     assume_clean_install
     RailsPulse::Route.stubs(:needs_action_backfill?).returns(true)

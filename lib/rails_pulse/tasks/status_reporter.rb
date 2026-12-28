@@ -111,8 +111,8 @@ module RailsPulse
         no_tables = RailsPulse::SchemaCheck::CORE_TABLES.all? { |table| missing[table] == [ :table ] }
         if no_tables && setup.unconnected_config
           RailsPulse::SchemaCheck::NOT_CONNECTED
-        elsif no_tables && setup.install_migration?
-          "Rails Pulse's tables have not been created. Run: #{setup.separate? ? setup.prepare_command : 'rails db:migrate'}"
+        elsif no_tables && (setup.install_migration? || (setup.separate? && setup.table_script?))
+          "Rails Pulse's tables have not been created. Run: #{setup.create_tables_command}"
         else
           "Schema is behind the gem. Run: #{upgrade_commands.join(' && ')}"
         end

@@ -31,6 +31,23 @@ class DatabaseSetupTest < ActiveSupport::TestCase
     assert_equal entry, @setup.unconnected_config
   end
 
+  test "connects_to naming the app's own primary database is a single database setup" do
+    connect_to pulse_config(ActiveRecord::Base.connection_db_config.name, "migrations_paths" => nil)
+
+    assert_not_predicate @setup, :separate?
+    assert_not_predicate @setup, :migrations_paths_missing?
+    assert_equal "db/migrate", @setup.migrations_dir
+    assert_equal "rails db:migrate", @setup.migrate_command
+    assert_equal "rails db:migrate", @setup.create_tables_command
+  end
+
+  test "an unused rails_pulse entry is not reported when connects_to names the primary database" do
+    connect_to pulse_config(ActiveRecord::Base.connection_db_config.name)
+    ActiveRecord::Base.configurations.stubs(:configs_for).with(env_name: Rails.env, name: "rails_pulse").returns(pulse_config)
+
+    assert_nil @setup.unconnected_config
+  end
+
   # Separate Database Tests
 
   test "with connects_to everything follows the database the models use" do
@@ -86,6 +103,38 @@ class DatabaseSetupTest < ActiveSupport::TestCase
     Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
 
     assert_equal "rails db:prepare", @setup.prepare_command
+  end
+
+  test "a separate database without an install migration is built by the table script's task on Rails 7.2" do
+    connect_to pulse_config
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_equal "rails db:create db:schema:load_rails_pulse db:migrate", @setup.create_tables_command
+
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+
+    assert_equal "rails db:prepare", @setup.create_tables_command
+  end
+
+  test "a separate database with its install migration is built by Rails" do
+    connect_to pulse_config
+    FileUtils.mkdir_p(File.join(@root, "db/rails_pulse_migrate"))
+    File.write(File.join(@root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")
+
+    assert_equal @setup.prepare_command, @setup.create_tables_command
+  end
+
+  test "Rails' schema dump is not taken for the table script" do
+    assert_not_predicate @setup, :table_script?
+
+    FileUtils.mkdir_p(File.join(@root, "db"))
+    File.write(File.join(@root, "db/rails_pulse_schema.rb"), "ActiveRecord::Schema[8.1].define(version: 1) {}")
+
+    assert_not_predicate @setup, :table_script?
+
+    File.write(File.join(@root, "db/rails_pulse_schema.rb"), "RailsPulse::Schema = lambda { |connection| }")
+
+    assert_predicate @setup, :table_script?
   end
 
   private

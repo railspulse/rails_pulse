@@ -491,6 +491,31 @@ test "separate database upgrade copies migrations to rails_pulse_migrate" do
     assert_includes output, "tables have not been created yet. Run: #{command}\n"
   end
 
+  test "an earlier separate install with no tables on Rails 7.2 is told to load the table script" do
+    assume_separate_database
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    output = mock_no_tables_exist do
+      run_generator
+    end
+
+    assert_includes output, "Run: rails db:create db:schema:load_rails_pulse db:migrate\n"
+    assert_match(/run this generator again/, output)
+  end
+
+  test "connects_to naming the primary database upgrades as a single database" do
+    RailsPulse.configuration.stubs(:connects_to).returns(database: { writing: :primary, reading: :primary_replica })
+    create_gem_migration("add_new_feature", "20251019000000")
+
+    output = mock_tables_exist do
+      run_generator
+    end
+
+    assert_match(/Detected database setup: single/, output)
+    assert_migration "db/migrate/add_new_feature.rb"
+    assert_no_match(/migrations_paths/, output)
+  end
+
   test "a forced separate upgrade compares columns on the Rails Pulse connection" do
     FileUtils.mkdir_p(File.join(destination_root, "db/rails_pulse_migrate"))
     File.write(File.join(destination_root, "db/rails_pulse_migrate/20261001000000_install_rails_pulse_tables.rb"), "")

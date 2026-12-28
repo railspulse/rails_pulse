@@ -35,7 +35,8 @@ module RailsPulse
         when :schema_only
           offer_conversion_to_migrations
         when :not_migrated
-          say "Rails Pulse is installed but its tables have not been created yet. Run: #{create_tables_command}", :yellow
+          say "Rails Pulse is installed but its tables have not been created yet. Run: #{@setup.create_tables_command}", :yellow
+          say "Then run this generator again to finish the upgrade.", :yellow unless install_migration_exists?(@setup.migrations_dir)
         when :unconnected
           say_database_not_connected
           exit 1
@@ -82,10 +83,6 @@ module RailsPulse
 
       def separate_migrate_command
         @setup.separate? ? @setup.migrate_command : "rails db:migrate:#{RailsPulse::Installers::DatabaseSetup::CONVENTIONAL_NAME}"
-      end
-
-      def create_tables_command
-        @is_separate_db ? @setup.prepare_command : "rails db:migrate"
       end
 
       # config/database.yml has a rails_pulse database and nothing is in the

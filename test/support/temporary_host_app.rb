@@ -89,8 +89,22 @@ class TemporaryHostApp
   end
 
   # The Rails Pulse entry is written when pulse is true; pulse_settings are
-  # extra lines for it, such as "schema_dump: false".
-  def write_database_yml(pulse: layout == :separate, pulse_settings: [])
+  # extra lines for it, such as "schema_dump: false". With replica: true the
+  # app's own database gets a read replica entry, which is the same database.
+  def write_database_yml(pulse: layout == :separate, pulse_settings: [], replica: false)
+    if replica
+      return write("config/database.yml", ENVIRONMENTS.map { |environment|
+        <<~YAML
+          #{environment}:
+            primary:
+          #{connection_settings("#{environment}_primary")}
+            primary_replica:
+          #{connection_settings("#{environment}_primary")}
+              replica: true
+        YAML
+      }.join)
+    end
+
     unless pulse
       return write("config/database.yml", ENVIRONMENTS.map { |environment|
         "#{environment}:\n#{connection_settings("#{environment}_primary").gsub(/^  /, "")}\n"

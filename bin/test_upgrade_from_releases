@@ -35,6 +35,7 @@ class ReleaseUpgradeTest
   # Releases from this one on told separate-database users to set schema_dump: false
   # and to uncomment config.connects_to.
   SCHEMA_DUMP_FALSE_SINCE = Gem::Version.new("0.4.0")
+  REPLICA_SINCE = Gem::Version.new("0.5.0")
 
   def initialize
     @db = ENV.fetch("DB", "sqlite3")
@@ -42,7 +43,9 @@ class ReleaseUpgradeTest
     # unconnected: a rails_pulse database in config/database.yml and no
     # config.connects_to, which is what following the separate-database
     # instructions before 0.4.0 produced. The tables are in the primary.
-    @layouts = ENV.fetch("LAYOUTS", "single separate unconnected").split.map(&:to_sym)
+    # replica: config.connects_to names the app's own primary database and its
+    # read replica, so the tables are in the primary. Only upgraded from 0.5.0 on.
+    @layouts = ENV.fetch("LAYOUTS", "single separate unconnected replica").split.map(&:to_sym)
     @rails = ENV["RAILS_VERSION"] || locked_rails_version
     @failures = []
     @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -56,8 +59,14 @@ class ReleaseUpgradeTest
       @new_install_schema = nil
       puts
       in_temporary_app(layout == :unconnected ? :single : layout, "new") { new_install_steps }
+      if layout == :separate
+        puts
+        in_temporary_app(layout, "0.5.0") { missing_database_steps("0.5.0") }
+      end
       @versions.each do |version|
         next if layout == :unconnected && Gem::Version.new(version.split(">").first) >= SCHEMA_DUMP_FALSE_SINCE
+
+        next if layout == :replica && Gem::Version.new(version.split(">").first) < REPLICA_SINCE
 
         puts
         in_temporary_app(layout, version) { upgrade_steps(version) }
@@ -77,7 +86,8 @@ class ReleaseUpgradeTest
   def in_temporary_app(layout, version)
     Dir.mktmpdir("rails_pulse_upgrade") do |dir|
       @label = "#{layout} #{version}"
-      @separate = layout != :single
+      @replica = layout == :replica
+      @separate = !@replica && layout != :single
       @connected = layout == :separate
       log = ENV["LOG_DIR"] && File.open(File.join(FileUtils.mkdir_p(ENV["LOG_DIR"]).first, "#{@db}_#{layout}_#{version.tr('>', '-')}.log"), "w")
       @app = TemporaryHostApp.new(path: dir, db: @db, layout: @separate ? :separate : :single,
@@ -99,16 +109,38 @@ class ReleaseUpgradeTest
   def new_install_steps
     step("installs this checkout by following the generator's steps") do
       @app.write_skeleton
-      @app.write_database_yml(pulse: false)
+      @app.write_database_yml(pulse: false, replica: @replica)
       @app.bundle(rails: @rails, rails_pulse: { path: ROOT })
       out = @app.rails "generate rails_pulse:install#{' --database=separate' if @app.layout == :separate}"
       if @app.layout == :separate
         expect(@app.rails_failing("db:prepare"), "rails_pulse", "Rails did not name the missing rails_pulse database")
         @app.write_database_yml
       end
+      connect_models if @replica
+      # An app adding Rails Pulse to its own database has that database already.
+      @app.rails "db:create" unless @separate
       follow(out)
       expect_nothing_to_do("development")
       @new_install_schema = @app.pulse_schema("development")
+    end
+  end
+
+  # A teammate's checkout: the app's files are from the release, the gem is
+  # updated and no database exists yet.
+  def missing_database_steps(version)
+    step("with no databases yet, the upgrade generator's printed steps build them and upgrade the app") do
+      @app.write_skeleton
+      @app.write_database_yml(pulse_settings: [ "schema_dump: false" ])
+      @app.bundle(rails: @rails, rails_pulse: { version: version })
+      @app.rails "generate rails_pulse:install --database=separate"
+      connect_models
+      @app.bundle(rails: @rails, rails_pulse: { path: ROOT })
+      out = @app.rails "generate rails_pulse:upgrade"
+      command = out[/Run: (rails db:.*)$/, 1] or raise "the upgrade generator did not say how to create the tables:\n#{out}"
+      @app.rails command.delete_prefix("rails ")
+      follow(@app.rails("generate rails_pulse:upgrade"))
+      expect_nothing_to_do("development")
+      expect_same_schema(@app.pulse_schema("development"), "built and upgraded")
     end
   end
 
@@ -118,7 +150,7 @@ class ReleaseUpgradeTest
     step("installs #{version} the way that release said to") do
       @app.write_skeleton
       settings = @separate && release >= SCHEMA_DUMP_FALSE_SINCE ? [ "schema_dump: false" ] : []
-      @app.write_database_yml(pulse_settings: settings)
+      @app.write_database_yml(pulse_settings: settings, replica: @replica)
       @app.bundle(rails: @rails, rails_pulse: { version: version })
       @app.rails "generate rails_pulse:install#{' --database=separate' if @separate}"
       connect_models if @connected
@@ -126,6 +158,9 @@ class ReleaseUpgradeTest
         build_with_release(environment)
         store_route(environment)
       end
+      # After the tables exist: those releases' install migration locks SQLite when
+      # the models hold a connection of their own to the database it is migrating.
+      connect_models if @replica
     end
     hops.each do |hop|
       step("upgrades to #{hop} with that release's generator") do
@@ -208,7 +243,10 @@ class ReleaseUpgradeTest
   # with no dump path. An app on 7.2 got its tables from the release's own
   # load task instead.
   def build_with_release(environment)
-    return @app.rails("db:migrate", environment) unless @separate
+    unless @separate
+      @app.rails("db:create", environment)
+      return @app.rails("db:migrate", environment)
+    end
 
     @app.rails("db:prepare", environment)
   rescue TemporaryHostApp::CommandFailed
@@ -219,11 +257,12 @@ class ReleaseUpgradeTest
   end
 
   def connect_models
+    database = @replica ? "{ writing: :primary, reading: :primary_replica }" : "{ writing: :rails_pulse, reading: :rails_pulse }"
     initializer = @app.read("config/initializers/rails_pulse.rb")
     @app.write "config/initializers/rails_pulse.rb", initializer + <<~RUBY
 
       RailsPulse.configure do |config|
-        config.connects_to = { database: { writing: :rails_pulse, reading: :rails_pulse } }
+        config.connects_to = { database: #{database} }
       end
     RUBY
   end
