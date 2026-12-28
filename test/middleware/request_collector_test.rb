@@ -1,8 +1,10 @@
 require "test_helper"
 
 class RailsPulse::Middleware::RequestCollectorTest < ActiveSupport::TestCase
+  ENDPOINT = ->(_env) { [ 200, {}, [] ] }
+
   def setup
-    @collector = RailsPulse::Middleware::RequestCollector.new(->(_env) { [ 200, {}, [] ] })
+    @collector = RailsPulse::Middleware::RequestCollector.new(ENDPOINT)
   end
 
   # detect_n_plus_one Tests
@@ -202,6 +204,64 @@ class RailsPulse::Middleware::RequestCollectorTest < ActiveSupport::TestCase
     assert_nil RailsPulse::Current.rails_pulse_operations
   end
 
+  # Matched Route Tests
+
+  test "reuses a nested route when two parameters have the same value" do
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { get "/teams/:team_id/members/:id", to: ENDPOINT }
+
+    distinct = recorded_route(routes, "/teams/42/members/13")
+    repeated = recorded_route(routes, "/teams/42/members/42")
+
+    assert_equal "/teams/:team_id/members/:id", distinct.path
+    assert_equal distinct.id, repeated.id
+  end
+
+  test "groups multi-segment glob captures and keeps explicit extensions" do
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { get "/files/*path", to: ENDPOINT, defaults: { format: :json } }
+
+    assert_equal "/files/*path", recorded_route(routes, "/files/folder/readme").path
+    assert_equal "/files/*path.json", recorded_route(routes, "/files/sub/folder/data.json").path
+  end
+
+  test "keeps the mount point when two engines match the same inner pattern" do
+    inner = ActionDispatch::Routing::RouteSet.new
+    inner.draw { get "/files/*path", to: ENDPOINT }
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw do
+      mount inner, at: "/public", as: :public_files
+      mount inner, at: "/private", as: :private_files
+    end
+
+    assert_equal "/public/files/*path", recorded_route(routes, "/public/files/a/b").path
+    assert_equal "/private/files/*path", recorded_route(routes, "/private/files/a/b").path
+  end
+
+  test "distinguishes a mount parameter from an equal inner parameter" do
+    inner = ActionDispatch::Routing::RouteSet.new
+    inner.draw { get "/members/:id", to: ENDPOINT, format: true }
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { mount inner, at: "/teams/:team_id", as: :team }
+
+    assert_equal "/teams/:team_id/members/:id.csv", recorded_route(routes, "/teams/42/members/42.csv").path
+  end
+
+  test "keeps the rest of the path for a mounted Rack app without an inner route" do
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { mount ENDPOINT, at: "/tools", as: :tools }
+
+    assert_equal "/tools/jobs/:id", recorded_route(routes, "/tools/jobs/123").path
+  end
+
+  test "bounds the matched pattern after expanding parameter names" do
+    prefix = "/#{"a" * 248}"
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { get "#{prefix}/:long_parameter", to: ENDPOINT }
+
+    assert_equal "#{prefix}/:long", recorded_route(routes, "#{prefix}/1").path
+  end
+
   # Long Path Tests
 
   test "records a request whose unmatched path is longer than the path column" do
@@ -306,6 +366,15 @@ class RailsPulse::Middleware::RequestCollectorTest < ActiveSupport::TestCase
   end
 
   private
+
+  def recorded_route(routes, path)
+    collector = RailsPulse::Middleware::RequestCollector.new(routes)
+
+    assert_difference "RailsPulse::Request.count", 1 do
+      collector.call(Rack::MockRequest.env_for(path))
+    end
+    RailsPulse::Request.order(:id).last.route
+  end
 
   def double_response(body)
     obj = Object.new

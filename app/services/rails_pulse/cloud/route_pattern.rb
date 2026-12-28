@@ -3,11 +3,10 @@ module RailsPulse
     # The path a recognised route is sent to Cloud under: its pattern as
     # written in the host's routes, never a value from a request.
     #
-    # The stored path is the request path with each parameter value swapped
-    # back for its name, which leaves a value in place when two parameters
-    # share it (`/users/5/posts/5`) or when a glob captures several segments
-    # (`get "*slug"`). So the stored path is matched against the router's
-    # patterns for the same controller action, and the pattern is sent.
+    # Paths from older records and offline backfills can contain literal
+    # values where two parameters share a value or a glob spans segments.
+    # Match the stored path against the router's patterns for the same
+    # controller action and send the matching pattern.
     # When no pattern lines up (a route since removed, or one inside a
     # mounted engine), each literal segment that does not look like code is
     # replaced with `*`; a segment without a letter is taken for an ID.

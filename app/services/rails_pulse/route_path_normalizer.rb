@@ -2,6 +2,31 @@ module RailsPulse
   class RoutePathNormalizer
     SKIP_PARAMS = %i[controller action format].freeze
 
+    # Only the router can distinguish equal parameter values or tell how
+    # many segments a glob consumed. Offline backfills have no matched route.
+    def self.for_request(request, path_params)
+      pattern = request.route_uri_pattern
+      return normalize(request.path, path_params) if pattern.blank? || path_params.empty?
+
+      prefix = request.script_name
+      if prefix.present?
+        # A plain Rack app reports only the mount. An engine reports its
+        # inner pattern, whose parameters must not be substituted in the mount.
+        return normalize(request.path, path_params) if pattern == normalize(prefix, path_params)
+
+        inner_keys = pattern.scan(/[:*](\w+)/).flatten.map(&:to_sym)
+        prefix = normalize(prefix, path_params.except(*inner_keys))
+      end
+
+      path = pattern.delete_suffix("(.:format)").delete_suffix(".:format")
+      format = path_params[:format]
+      if path != pattern && format && request.path_info.end_with?(".#{format}")
+        path = "#{path}.#{format}"
+      end
+
+      "#{prefix}#{path}"[0, RailsPulse::Route::MAX_PATH_LENGTH]
+    end
+
     def self.normalize(path, path_params)
       new(path, path_params).normalize
     end
