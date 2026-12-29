@@ -1,6 +1,11 @@
 module RailsPulse
   module Subscribers
     class OperationSubscriber
+      # Operation types whose labels can carry user data and so pass through
+      # config.operation_label_filter.
+      FILTERABLE_LABEL_TYPES = %w[http cache_read cache_write storage].freeze
+      FILTERED_LABEL = "[FILTERED]"
+
       class << self
         def subscribe!
           subscribe_sql_queries!
@@ -92,11 +97,36 @@ module RailsPulse
           result = RailsPulse::Current.set(skip_recording_rails_pulse_activity: true) do
             filter.call(operation_type.dup, label.dup)
           end
-          result.is_a?(String) && result.present? ? result : "[FILTERED]"
+          return result if result.is_a?(String) && result.present?
+
+          warn_label_filter_once(filter, :invalid, "must return a nonblank String, got #{result.is_a?(String) ? "a blank String" : result.class}")
+          FILTERED_LABEL
         rescue => e
           # The exception message may contain the original label.
-          RailsPulse.logger.warn("[RailsPulse] operation_label_filter raised #{e.class}, label redacted")
-          "[FILTERED]"
+          warn_label_filter_once(filter, :raised, "raised #{e.class}")
+          FILTERED_LABEL
+        end
+
+        # A broken filter fails on every cache and HTTP event, so each kind of
+        # failure is logged once per process for a given filter.
+        def warn_label_filter_once(filter, failure, problem)
+          @label_filter_warnings ||= {}
+          key = [ filter.object_id, failure ]
+          return if @label_filter_warnings[key]
+
+          @label_filter_warnings[key] = true
+          RailsPulse.logger.warn("[RailsPulse] operation_label_filter #{problem}; label redacted (logged once per process)")
+        end
+
+        # Every operation is buffered here, so a filterable label cannot reach
+        # the writer queue unfiltered.
+        def buffer_operation(operation)
+          if FILTERABLE_LABEL_TYPES.include?(operation[:operation_type])
+            operation[:label] = filtered_label(operation[:operation_type], operation[:label])
+          end
+
+          RailsPulse::Current.rails_pulse_operations ||= []
+          RailsPulse::Current.rails_pulse_operations << operation
         end
 
         def capture_operation(event_name, start, finish, payload, operation_type, label_key = nil, extra: {})
@@ -123,7 +153,7 @@ module RailsPulse
           when :template then relative_path(payload[:identifier] || payload[:template]) || event_name
           when :partial then relative_path(payload[:identifier] || payload[:partial]) || event_name
           when :controller then "#{payload[:controller]}##{payload[:action]}"
-          when :cache then filtered_label(operation_type, payload[:key])
+          when :cache then payload[:key]
           else payload[label_key] || event_name
           end
 
@@ -140,7 +170,7 @@ module RailsPulse
               find_app_frame || caller_locations(3, 1).first&.path
             end
 
-          operation_data = {
+          buffer_operation({
             request_id: request_id,
             job_run_id: job_run_id,
             operation_type: operation_type,
@@ -150,10 +180,7 @@ module RailsPulse
             codebase_location: codebase_location,
             start_time: start.to_f,
             occurred_at: Time.zone.at(start)
-          }.merge(extra)
-
-          RailsPulse::Current.rails_pulse_operations ||= []
-          RailsPulse::Current.rails_pulse_operations << operation_data
+          }.merge(extra))
         end
 
         def store_operation(label:, operation_type:, start:, finish:, codebase_location:)
@@ -164,9 +191,7 @@ module RailsPulse
           job_run_id = RailsPulse::Current.rails_pulse_job_run_id
           return unless request_id || job_run_id
 
-          label = filtered_label(operation_type, label) if operation_type == "http" || operation_type == "storage"
-
-          operation_data = {
+          buffer_operation({
             request_id: request_id,
             job_run_id: job_run_id,
             operation_type: operation_type,
@@ -175,10 +200,7 @@ module RailsPulse
             codebase_location: codebase_location,
             start_time: start.to_f,
             occurred_at: Time.zone.at(start)
-          }
-
-          RailsPulse::Current.rails_pulse_operations ||= []
-          RailsPulse::Current.rails_pulse_operations << operation_data
+          })
         end
 
         def subscribe_sql_queries!

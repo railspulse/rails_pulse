@@ -352,23 +352,37 @@ class OperationSubscriberTest < ActiveSupport::TestCase
     assert_equal [ "[FILTERED]" ] * 4, RailsPulse::Current.rails_pulse_operations.pluck(:label)
   end
 
-  test "a failing filter keeps the timing without exposing the label in the operation or log" do
-    original = RailsPulse.configuration.logger
-    log = StringIO.new
-    RailsPulse.configuration.logger = Logger.new(log)
+  test "logs each kind of filter failure once however many operations hit it" do
+    result = -> { nil }
 
-    with_label_filter(->(_type, label) { raise label }) do
-      publish_event("cache_read.active_support", { key: "customer:demo" })
+    log = capture_pulse_log do
+      with_label_filter(->(_type, _label) { result.call }) do
+        3.times { publish_event("cache_read.active_support", { key: "customer:demo" }) }
+        result = -> { raise ArgumentError, "customer:demo" }
+        3.times { publish_event("request.net_http", { method: "GET", uri: "https://example.org/customer:demo" }) }
+      end
+    end
+
+    assert_equal 2, log.lines.size
+    assert_includes log.lines.first, "must return a nonblank String, got NilClass"
+    assert_includes log.lines.last, "raised ArgumentError"
+    assert_not_includes log, "customer:demo"
+    assert_equal [ "[FILTERED]" ] * 6, RailsPulse::Current.rails_pulse_operations.pluck(:label)
+  end
+
+  test "a failing filter keeps the timing without exposing the label in the operation or log" do
+    log = capture_pulse_log do
+      with_label_filter(->(_type, label) { raise label }) do
+        publish_event("cache_read.active_support", { key: "customer:demo" })
+      end
     end
 
     operation = RailsPulse::Current.rails_pulse_operations.first
 
     assert_equal "[FILTERED]", operation[:label]
     assert_in_delta 5, operation[:duration], 0.001
-    assert_includes log.string, "operation_label_filter"
-    assert_not_includes log.string, "customer:demo"
-  ensure
-    RailsPulse.configuration.logger = original
+    assert_includes log, "operation_label_filter"
+    assert_not_includes log, "customer:demo"
   end
 
   test "should capture operations with proper metadata" do
@@ -669,6 +683,16 @@ class OperationSubscriberTest < ActiveSupport::TestCase
     RailsPulse.configuration.capture_actual_sql = original
   end
   private
+
+  def capture_pulse_log
+    original = RailsPulse.configuration.logger
+    log = StringIO.new
+    RailsPulse.configuration.logger = Logger.new(log)
+    yield
+    log.string
+  ensure
+    RailsPulse.configuration.logger = original
+  end
 
   def with_label_filter(filter)
     original = RailsPulse.configuration.operation_label_filter

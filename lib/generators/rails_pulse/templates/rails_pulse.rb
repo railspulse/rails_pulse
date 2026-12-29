@@ -188,12 +188,23 @@ RailsPulse.configure do |config|
   #   critical: 100
   # }
 
-  # Replace labels before buffering HTTP requests, cache reads and writes,
-  # and storage uploads on request and job timelines. Both arguments are
-  # strings. Return a nonblank string. If the callback raises or returns
-  # anything else, Rails Pulse keeps the timing with the label "[FILTERED]".
-  # Default: nil (keep the original labels). To omit URLs and keys:
-  # config.operation_label_filter = ->(type, _label) { type } # "http", "cache_read", "cache_write", "storage"
+  # Replace the labels of HTTP requests, cache reads and writes, and storage
+  # uploads before they are recorded on request and job timelines. Receives the
+  # type ("http", "cache_read", "cache_write" or "storage") and the label, both
+  # strings; return the nonblank string to store. If the filter raises or returns
+  # anything else, the timing is kept with the label "[FILTERED]".
+  #
+  # It runs on the request thread for every one of these operations, including
+  # those of requests not kept in full, so keep it fast. Operations left with the
+  # same label merge into one timeline bar when they run back to back, and an HTTP
+  # label without its host no longer shows a domain on the operation page.
+  #
+  # It does not change rows already stored, SQL, or exception messages (see
+  # exception_message_filter). Default: nil (keep the original labels).
+  # config.operation_label_filter = ->(type, label) {
+  #   # "GET https://example.org/items?token=x" becomes "GET https://example.org"
+  #   type == "http" ? label[%r{\A\S+ https?://[^/?#\s@]+(?=[/?#]|\z)}] : type
+  # }
 
   # Capture the raw (unparameterized) SQL for each operation.
   # WARNING: mysql2 defaults to prepared_statements: false, so every literal
