@@ -63,7 +63,10 @@ class GeneratorTester
     Dir.chdir(test_dir) do
       files_to_backup = [
         "config/initializers/rails_pulse.rb",
+        "config/database.yml",
+        "db/schema.rb",
         "db/rails_pulse_schema.rb",
+        "db/rails_pulse_cloud_schema.rb",
         "db/rails_pulse_migrate"
       ]
 
@@ -98,13 +101,24 @@ class GeneratorTester
     end
   end
 
+  # The dummy app has a second database only when this is set; the separate
+  # database tests run with it, as a host with config.connects_to would be.
+  SEPARATE = "RAILS_PULSE_SEPARATE_DATABASE=true"
+
   def full_cleanup
     Dir.chdir(test_dir) do
-      # Drop and recreate test database for clean state
-      run_command "bin/rails db:drop db:create RAILS_ENV=test"
-
-      # Remove all generated files
+      # An initializer a test generated can point at a database this
+      # environment lacks, which stops Rails booting: remove it first.
       FileUtils.rm_f("config/initializers/rails_pulse.rb")
+
+      # Rails loads db/schema.rb into a new database instead of migrating, so
+      # a dump taken while a test's column existed must not outlive the test.
+      File.write("db/schema.rb", @original_files["db/schema.rb"]) if @original_files["db/schema.rb"]
+      File.write("config/database.yml", @original_files["config/database.yml"]) if @original_files["config/database.yml"]
+
+      # Drop and recreate both test databases for clean state
+      run_command "#{SEPARATE} bin/rails db:drop db:create RAILS_ENV=test"
+
       FileUtils.rm_f("db/rails_pulse_schema.rb")
       FileUtils.rm_rf("db/rails_pulse_migrate")
 
@@ -133,8 +147,7 @@ class GeneratorTester
       output = run_command("bin/rails generate rails_pulse:install", capture: true)
 
       # Verify files created
-      assert_file_exists "db/rails_pulse_schema.rb", "Schema file created"
-      assert_file_exists "db/rails_pulse_migrate/.keep", "Migration directory created"
+      assert_no_file_matches "db/rails_pulse_schema.rb", "No table script copied into the app"
       assert_file_exists "config/initializers/rails_pulse.rb", "Initializer created"
       assert_file_matches "db/migrate/*install_rails_pulse*.rb", "Installation migration created"
 
@@ -146,6 +159,9 @@ class GeneratorTester
 
       # Verify tables created
       verify_tables_exist("Tables created successfully")
+
+      status = run_command("bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+      assert_output_includes status, "Migrations: none pending", "A new install has no migrations left to copy"
     end
   end
 
@@ -164,15 +180,33 @@ class GeneratorTester
     RUBY
 
     Dir.chdir(test_dir) do
-      # Run upgrade generator
-      run_command "bin/rails generate rails_pulse:upgrade"
+      status = run_command("bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+      assert_output_includes status, "Migrations: 1 gem migration(s) not yet copied", "Only the new migration needs copying"
+      assert_output_includes status, "20251019000000_add_test_feature.rb", "Status names the new migration"
 
-      # Verify migration was copied (generator copies with same timestamp)
+      # The dummy app's database.yml also declares a separate database.
+      output = run_command("RAILS_ENV=test bin/rails generate rails_pulse:upgrade --database=single", capture: true)
+      assert_output_includes output, "Found 1 new migration", "Upgrade copies only the new migration"
+
       if Dir.glob("db/migrate/*add_test_feature*.rb").any?
         pass "Migration copied to db/migrate"
 
-        # Run migration
-        run_command "bin/rails db:migrate RAILS_ENV=test"
+        # The dummy app keeps copies under the gem's own timestamps, so the
+        # generator also renumbers the install migration ahead of them.
+        status = run_command("bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+        assert_output_includes status, "migration file(s) present but not run", "The copy is pending until it runs"
+        assert_output_includes status, "_add_test_feature.rb", "Status names the pending copy"
+
+        migrate = run_command("bin/rails db:migrate RAILS_ENV=test", capture: true)
+        if $?.success?
+          pass "db:migrate runs the copy"
+        else
+          fail "db:migrate failed"
+          print_tail(migrate)
+        end
+
+        status = run_command("bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+        assert_output_includes status, "Migrations: none pending", "The copy counts as applied under its new timestamp"
 
         # Verify column added (use lines.last to ignore Ruby warnings)
         result = run_command("bin/rails runner -e test \"puts RailsPulse::Route.column_names.include?('test_column')\"", capture: true)
@@ -182,7 +216,7 @@ class GeneratorTester
           fail "Upgrade migration did not apply correctly"
         end
       else
-        pass "No new migrations (Rails Pulse is up to date)"
+        fail "The new migration was not copied to db/migrate"
       end
     end
   end
@@ -191,20 +225,29 @@ class GeneratorTester
     section "Test 3: Separate Database Install"
 
     Dir.chdir(test_dir) do
-      output = run_command("bin/rails generate rails_pulse:install --database=separate", capture: true)
+      output = run_command("#{SEPARATE} bin/rails generate rails_pulse:install --database=separate", capture: true)
 
-      assert_file_exists "db/rails_pulse_schema.rb", "Schema file created"
-      assert_file_exists "db/rails_pulse_migrate/.keep", "Migration directory created"
+      assert_no_file_matches "db/rails_pulse_schema.rb", "No table script copied into the app"
       assert_file_exists "config/initializers/rails_pulse.rb", "Initializer created"
-      assert_no_file_matches "db/migrate/*install_rails_pulse*.rb", "No installation migration (correct for separate DB)"
+      assert_file_matches "db/rails_pulse_migrate/*install_rails_pulse*.rb", "Installation migration created in db/rails_pulse_migrate"
+      assert_no_file_matches "db/migrate/*install_rails_pulse*.rb", "No installation migration in db/migrate"
 
       assert_output_includes output, "Separate Database Setup", "Correct setup type"
       assert_output_includes output, "rails_pulse:", "Database config instructions"
 
-      # Run db:prepare
-      run_command "bin/rails db:prepare RAILS_ENV=test"
+      initializer = File.read("config/initializers/rails_pulse.rb")
+      if initializer.match?(/^\s*config\.connects_to = \{/)
+        pass "The initializer connects the models to the separate database"
+      else
+        fail "The initializer leaves config.connects_to commented out"
+      end
 
-      verify_tables_exist("Tables created successfully")
+      run_command "#{SEPARATE} bin/rails db:prepare RAILS_ENV=test"
+
+      verify_tables_exist("Tables created in the separate database", env: SEPARATE, database: "rails_pulse")
+
+      status = run_command("#{SEPARATE} bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+      assert_output_includes status, "Migrations: none pending", "A new separate install has no migrations left to copy"
     end
   end
 
@@ -222,18 +265,39 @@ class GeneratorTester
     RUBY
 
     Dir.chdir(test_dir) do
-      # Run upgrade generator WITHOUT explicit --database flag to exercise auto-detection.
-      # The dummy app's database.yml includes a rails_pulse: entry in the test environment,
-      # so the generator should auto-detect the separate database setup.
-      run_command "bin/rails generate rails_pulse:upgrade"
+      # No --database flag: the generator must find the separate database itself.
+      output = run_command("#{SEPARATE} RAILS_ENV=test bin/rails generate rails_pulse:upgrade", capture: true)
+      assert_output_includes output, "Detected database setup: separate", "Upgrade detects the separate database"
+      assert_output_includes output, "Found 1 new migration", "Upgrade copies only the new migration"
+      assert_output_includes output, "rails db:migrate:rails_pulse", "Upgrade names the separate database's migrate command"
 
-      # Verify migration was copied to the separate-DB directory (not db/migrate)
-      if Dir.glob("db/rails_pulse_migrate/*add_another_feature*.rb").any?
-        pass "Migration copied to db/rails_pulse_migrate (auto-detection worked)"
-        pass "Upgrade generator completed successfully"
+      assert_file_exists "db/rails_pulse_migrate/*add_another_feature*.rb", "Migration copied to db/rails_pulse_migrate"
+      assert_no_file_matches "db/migrate/*add_another_feature*.rb", "Nothing copied to db/migrate"
+
+      migrate = run_command("#{SEPARATE} bin/rails db:migrate:rails_pulse RAILS_ENV=test", capture: true)
+      if $?.success?
+        pass "db:migrate:rails_pulse runs the copy"
       else
-        pass "No new migrations (Rails Pulse is up to date)"
+        fail "db:migrate:rails_pulse failed"
+        print_tail(migrate)
       end
+
+      result = run_command("#{SEPARATE} bin/rails runner -e test \"puts RailsPulse::Query.column_names.include?('test_column')\"", capture: true)
+      if result.lines.last&.strip == "true"
+        pass "Upgrade migration applied to the separate database"
+      else
+        fail "Upgrade migration did not apply to the separate database"
+        print_tail(result)
+      end
+
+      status = run_command("#{SEPARATE} bin/rails rails_pulse:status RAILS_ENV=test", capture: true)
+      assert_output_includes status, "Migrations: none pending", "Nothing is pending afterwards"
+    end
+  end
+
+  def print_tail(output, count = 20)
+    output.lines.reject { |line| line.start_with?("\tfrom", "DEPRECATION") }.last(count).each do |line|
+      puts "        #{RailsPulseConsole.dim(line.chomp)}"
     end
   end
 
@@ -273,13 +337,15 @@ class GeneratorTester
       pass description
     else
       fail "#{description} - Expected output to include '#{text}'"
+      print_tail(output, 25)
     end
   end
 
-  def verify_tables_exist(description)
+  def verify_tables_exist(description, env: "", database: "primary")
     Dir.chdir(test_dir) do
       result = run_command(
-        "bin/rails runner -e test \"puts RailsPulse::Route.table_exists? && RailsPulse::Query.table_exists? && RailsPulse::Request.table_exists?\"",
+        "#{env} bin/rails runner -e test \"puts RailsPulse::ApplicationRecord.connection_db_config.name == '#{database}' && " \
+        "RailsPulse::Route.table_exists? && RailsPulse::Query.table_exists? && RailsPulse::Request.table_exists?\"",
         capture: true
       )
 
@@ -288,6 +354,7 @@ class GeneratorTester
         pass description
       else
         fail "#{description} - Tables do not exist"
+        print_tail(result, 15)
       end
     end
   end

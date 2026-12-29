@@ -76,12 +76,16 @@
                 </li>
               <% end %>
             </ul>
+            <% if RailsPulse::SchemaCheck.not_connected? %>
+              <p class="setup-banner__body"><%= RailsPulse::SchemaCheck::NOT_CONNECTED %></p>
+            <% else %>
             <p class="setup-banner__body">Run these from the application root, then restart every process (web and workers) together:</p>
-            <% RailsPulse::SchemaCheck::UPGRADE_INSTRUCTIONS.each do |instruction| %>
+            <% RailsPulse::SchemaCheck.upgrade_instructions.each do |instruction| %>
               <% command, _, comment = instruction.partition("#") %>
               <code class="setup-banner__command"><span class="setup-banner__command-prefix">$</span>
                 <%= command.strip %><% if comment.present? %>
                 <span class="setup-banner__command-prefix"># <%= comment.strip %></span><% end %></code>
+            <% end %>
             <% end %>
             <p class="setup-banner__body">
               A rolling restart that leaves older processes running against the migrated schema

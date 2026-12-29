@@ -16,14 +16,16 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
     setup_test_app_with_schema
   end
 
-  # Schema File Validation Tests
+  # Current State Tests
 
-  test "exits with error when schema file missing" do
-    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
+  test "exits when the install migration is already in db/migrate" do
+    FileUtils.mkdir_p(File.join(destination_root, "db/migrate"))
+    File.write(File.join(destination_root, "db/migrate/20261001000000_install_rails_pulse_tables.rb"), "")
 
     assert_raises SystemExit do
-      run_generator
+      mock_no_tables_exist { run_generator }
     end
+    assert_equal 1, Dir.glob(File.join(destination_root, "db/migrate/*.rb")).size
   end
 
   test "exits with message when tables already exist" do
@@ -36,14 +38,14 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
 
   # Migration Creation Tests
 
-  test "creates migration when schema exists and no tables" do
+  test "creates migration when no tables exist" do
     mock_no_tables_exist do
       run_generator
     end
 
     assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
       assert_match(/class InstallRailsPulseTables/, content)
-      assert_match(/RailsPulse::Schema.call/, content)
+      assert_match(/connection\.create_table :rails_pulse_routes/, content)
     end
   end
 
@@ -58,6 +60,29 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "the migration lists the incremental migrations its tables already include" do
+    mock_no_tables_exist { run_generator }
+
+    assert_empty migrations_to_copy
+  end
+
+  test "an app with some of the tables is still given the incremental migrations" do
+    mock_tables("rails_pulse_routes", "rails_pulse_requests") { run_generator }
+
+    assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
+      assert_no_match(/rails_pulse:includes/, content)
+    end
+    assert_not_empty migrations_to_copy
+  end
+
+  test "nothing is listed when the database cannot be read" do
+    ActiveRecord::Base.stubs(:connection).raises(ActiveRecord::ConnectionNotEstablished)
+    run_generator
+    ActiveRecord::Base.unstub(:connection)
+
+    assert_not_empty migrations_to_copy
+  end
+
   # Output Message Tests
 
   test "displays conversion progress message" do
@@ -65,7 +90,7 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
       run_generator
     end
 
-    assert_match(/Converting db\/rails_pulse_schema\.rb to migration/, output)
+    assert_match(/Writing the Rails Pulse install migration/, output)
   end
 
   test "displays completion message with next steps" do
@@ -80,30 +105,36 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
 
   # Edge Cases
 
-  test "handles empty schema file gracefully" do
-    schema_path = File.join(destination_root, "db/rails_pulse_schema.rb")
-    File.write(schema_path, "")
+  test "works without a table script in the app" do
+    FileUtils.rm_f(File.join(destination_root, "db/rails_pulse_schema.rb"))
 
-    mock_no_tables_exist do
-      run_generator
-    end
-
-    # Should still create migration even with empty schema
-    assert_migration "db/migrate/install_rails_pulse_tables.rb"
-  end
-
-  test "migration template loads schema from correct path" do
     mock_no_tables_exist do
       run_generator
     end
 
     assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
-      # Should reference the schema file location
-      assert_match(/rails_pulse_schema/, content)
+      assert_no_match(/rails_pulse_schema/, content)
     end
   end
 
   private
+
+  def migrations_to_copy
+    RailsPulse::Installers::MigrationFiles.missing(
+      gem_dir: RailsPulse::Engine.root.join("db/rails_pulse_migrate"),
+      host_dirs: [ File.join(destination_root, "db/migrate") ]
+    )
+  end
+
+  def mock_tables(*tables)
+    connection = Object.new
+    connection.define_singleton_method(:table_exists?) { |table| tables.include?(table.to_s) }
+
+    ActiveRecord::Base.stubs(:connection).returns(connection)
+    yield
+  ensure
+    ActiveRecord::Base.unstub(:connection)
+  end
 
   def mock_tables_exist
     connection = Object.new

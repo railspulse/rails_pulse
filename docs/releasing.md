@@ -82,6 +82,7 @@ single-database only; this script covers the other path:
 DB=sqlite3 bin/test_separate_database_upgrade
 DB=postgresql bin/test_separate_database_upgrade      # POSTGRES_* as for rake test
 BASELINE=V027 bin/test_separate_database_upgrade      # oldest baseline; default V032
+bin/test_upgrade_from_releases                        # real releases upgraded to this checkout; DB= as above
 ```
 
 It boots `test/dummy` with `config.connects_to` pointing at the `rails_pulse` database,

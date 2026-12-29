@@ -20,23 +20,32 @@ module RailsPulse
   module RouteIndexes
     NULL_ACTION_INDEX = "index_rails_pulse_routes_on_path_without_action"
 
+    # Raises on a server that cannot hold the index. The table script calls
+    # this before it creates anything: MySQL does not roll DDL back, so a
+    # failure part-way would leave tables a second run takes for complete.
+    def self.ensure_supported!(connection)
+      return unless RailsPulse::DatabaseAdapter.mysql?(connection)
+
+      version_string = connection.select_value("SELECT VERSION()")
+      if version_string.to_s.include?("MariaDB")
+        raise "Rails Pulse requires MySQL >= 8.0.13 for functional indexes. " \
+              "MariaDB is not supported — it does not implement the required " \
+              "CREATE INDEX ... ((expression)) syntax."
+      end
+
+      mysql_version = version_string.to_s.scan(/\A(\d+\.\d+\.\d+)/).flatten.first
+      if mysql_version && Gem::Version.new(mysql_version) < Gem::Version.new("8.0.13")
+        raise "Rails Pulse requires MySQL >= 8.0.13 for functional indexes " \
+              "(found #{mysql_version}). Upgrade MySQL or use PostgreSQL/SQLite."
+      end
+    end
+
     def self.ensure_null_action_uniqueness!(connection)
       return if exists?(connection)
 
+      ensure_supported!(connection)
+
       if RailsPulse::DatabaseAdapter.mysql?(connection)
-        version_string = connection.select_value("SELECT VERSION()")
-        if version_string.to_s.include?("MariaDB")
-          raise "Rails Pulse requires MySQL >= 8.0.13 for functional indexes. " \
-                "MariaDB is not supported — it does not implement the required " \
-                "CREATE INDEX ... ((expression)) syntax."
-        end
-
-        mysql_version = version_string.to_s.scan(/\A(\d+\.\d+\.\d+)/).flatten.first
-        if mysql_version && Gem::Version.new(mysql_version) < Gem::Version.new("8.0.13")
-          raise "Rails Pulse requires MySQL >= 8.0.13 for functional indexes " \
-                "(found #{mysql_version}). Upgrade MySQL or use PostgreSQL/SQLite."
-        end
-
         table = connection.quote_table_name(:rails_pulse_routes)
         connection.execute(<<~SQL.strip)
           CREATE UNIQUE INDEX #{NULL_ACTION_INDEX}
