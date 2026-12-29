@@ -60,6 +60,29 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "the migration lists the incremental migrations its tables already include" do
+    mock_no_tables_exist { run_generator }
+
+    assert_empty migrations_to_copy
+  end
+
+  test "an app with some of the tables is still given the incremental migrations" do
+    mock_tables("rails_pulse_routes", "rails_pulse_requests") { run_generator }
+
+    assert_migration "db/migrate/install_rails_pulse_tables.rb" do |content|
+      assert_no_match(/rails_pulse:includes/, content)
+    end
+    assert_not_empty migrations_to_copy
+  end
+
+  test "nothing is listed when the database cannot be read" do
+    ActiveRecord::Base.stubs(:connection).raises(ActiveRecord::ConnectionNotEstablished)
+    run_generator
+    ActiveRecord::Base.unstub(:connection)
+
+    assert_not_empty migrations_to_copy
+  end
+
   # Output Message Tests
 
   test "displays conversion progress message" do
@@ -95,6 +118,23 @@ class ConvertToMigrationsGeneratorTest < Rails::Generators::TestCase
   end
 
   private
+
+  def migrations_to_copy
+    RailsPulse::Installers::MigrationFiles.missing(
+      gem_dir: RailsPulse::Engine.root.join("db/rails_pulse_migrate"),
+      host_dirs: [ File.join(destination_root, "db/migrate") ]
+    )
+  end
+
+  def mock_tables(*tables)
+    connection = Object.new
+    connection.define_singleton_method(:table_exists?) { |table| tables.include?(table.to_s) }
+
+    ActiveRecord::Base.stubs(:connection).returns(connection)
+    yield
+  ensure
+    ActiveRecord::Base.unstub(:connection)
+  end
 
   def mock_tables_exist
     connection = Object.new

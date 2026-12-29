@@ -5,7 +5,7 @@ module RailsPulse
     # Which of the gem's incremental migrations an app still has to copy.
     #
     # Copies carry a fresh timestamp, so files are matched by name. An install
-    # migration written by `rails generate rails_pulse:install` creates the
+    # migration written by the install or convert_to_migrations generator creates the
     # tables as they stand in that version and lists, one per comment line, the
     # incremental migrations whose changes they already include; those count as
     # present. The list is written once and never extended, so a migration

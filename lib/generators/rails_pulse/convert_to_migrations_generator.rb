@@ -28,6 +28,11 @@ module RailsPulse
       def create_conversion_migration
         say "Writing the Rails Pulse install migration...", :green
 
+        # Tables created from nothing already have every incremental migration's
+        # changes. The install migration leaves a table that exists as it is, so
+        # an app with some of them still needs those migrations.
+        @included_migrations = RailsPulse::Installers::MigrationFiles.names(gem_migrations_path) if no_rails_pulse_tables?
+
         migration_template(
           "migrations/install_rails_pulse_tables.rb",
           "db/migrate/install_rails_pulse_tables.rb"
@@ -52,6 +57,17 @@ module RailsPulse
           Future Rails Pulse updates will come as regular migrations in db/migrate/
 
         MESSAGE
+      end
+
+      private
+
+      # False when the database cannot be read: listing a migration the tables
+      # turn out to need would skip it, and copying one they do not is harmless.
+      def no_rails_pulse_tables?
+        connection = ActiveRecord::Base.connection
+        RAILS_PULSE_TABLES.none? { |table| connection.table_exists?(table) }
+      rescue StandardError
+        false
       end
     end
   end

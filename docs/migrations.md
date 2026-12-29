@@ -24,7 +24,7 @@ The table script must keep the form `RailsPulse::Schema = lambda do |connection|
 
 ## What a new install already includes
 
-The install migration creates the tables as this version defines them, so every incremental migration shipped so far is already applied. `rails generate rails_pulse:install` records that as one `# rails_pulse:includes NAME` comment line per migration in the install migration, and `RailsPulse::Installers::MigrationFiles` counts those names as present. Both `rails_pulse:status` and the upgrade generator use it, so a new install reports nothing to copy.
+The install migration creates the tables as this version defines them, so every incremental migration shipped so far is already applied. `rails generate rails_pulse:install` records that as one `# rails_pulse:includes NAME` comment line per migration in the install migration, and `RailsPulse::Installers::MigrationFiles` counts those names as present. Both `rails_pulse:status` and the upgrade generator use it, so a new install reports nothing to copy. `rails generate rails_pulse:convert_to_migrations` writes the same list when the app has none of the tables.
 
 The list is written once. A migration shipped later is not in it and is reported and copied whatever its timestamp, which matters for data-only and index-only changes that a column check would miss. `bin/test_database_prepare` removes the list, lets the upgrade copy every migration and checks the schema is unchanged: that is what keeps the list true, and it fails when a new incremental migration does something `db/rails_pulse_schema.rb` does not.
 
