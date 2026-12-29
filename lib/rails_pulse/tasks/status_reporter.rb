@@ -50,20 +50,25 @@ module RailsPulse
         output.puts "Rails Pulse #{RailsPulse::VERSION}"
         output.puts
 
-        print_database
-        print_schema
-        print_migrations
-        print_route_backfill
-        print_initializer
-        print_tracking
-        print_writer
-        print_detail_capture
-        print_summaries
-        print_retention
-        print_cleanup
-        print_jobs
-        print_thresholds
-        print_cloud
+        if print_database
+          print_schema
+          print_migrations
+          print_route_backfill
+          print_initializer
+          print_tracking
+          print_writer
+          print_detail_capture
+          print_summaries
+          print_retention
+          print_cleanup
+          print_jobs
+          print_thresholds
+          print_cloud
+        else
+          print_initializer
+          print_tracking
+          print_retention
+        end
         print_actions
         print_suggestions
 
@@ -80,12 +85,30 @@ module RailsPulse
 
       # -- sections -----------------------------------------------------------
 
+      # Returns whether the database answers. Rails connects on the first
+      # query, so one is run: SchemaCheck reads a failed connection as nothing
+      # missing, and the report would call the schema up to date.
       def print_database
         connection = RailsPulse::ApplicationRecord.connection
+        connection.select_value("SELECT 1")
         output.puts "Database:   #{connection.adapter_name} (#{setup.name}#{setup.separate? ? ", separate Pulse database" : ""})"
+        true
+      rescue ActiveRecord::NoDatabaseError
+        output.puts "Database:   #{setup.db_config.database} does not exist (#{setup.name}#{setup.separate? ? ", separate Pulse database" : ""})"
+        print_not_checked
+        action "The #{setup.name} database has not been created. Run: #{setup.create_database_command}"
+        false
       rescue StandardError => e
-        output.puts "Database:   unavailable (#{e.class}: #{e.message})"
-        action "Database connection failed; nothing below could be checked."
+        output.puts "Database:   unavailable (#{e.class}: #{e.message.lines.first.to_s.strip})"
+        print_not_checked
+        action "Could not connect to the database. Check that it is running and that its entry in config/database.yml " \
+               "is right, then run rails rails_pulse:status again."
+        false
+      end
+
+      def print_not_checked
+        output.puts "Schema:     not checked (no database connection)"
+        output.puts "Migrations: not checked (no database connection)"
       end
 
       def print_schema

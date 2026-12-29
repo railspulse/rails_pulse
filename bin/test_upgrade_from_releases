@@ -135,6 +135,8 @@ class ReleaseUpgradeTest
       @app.rails "generate rails_pulse:install --database=separate"
       connect_models
       @app.bundle(rails: @rails, rails_pulse: { path: ROOT })
+      # SQLite creates the file when status connects, so only the servers have a missing database
+      expect(@app.rails_failing("rails_pulse:status"), "database has not been created", "status does not say the database is missing") unless @db == "sqlite3"
       out = @app.rails "generate rails_pulse:upgrade"
       command = out[/Run: (rails db:.*)$/, 1] or raise "the upgrade generator did not say how to create the tables:\n#{out}"
       @app.rails command.delete_prefix("rails ")

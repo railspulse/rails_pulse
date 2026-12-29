@@ -137,6 +137,25 @@ class DatabaseSetupTest < ActiveSupport::TestCase
     assert_predicate @setup, :table_script?
   end
 
+  # Missing Database Tests
+
+  test "a missing primary database is created as well as migrated" do
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_equal "rails db:create db:migrate", @setup.create_database_command
+
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.0.0"))
+
+    assert_equal "rails db:prepare", @setup.create_database_command
+  end
+
+  test "a missing separate database is built the way its tables are" do
+    connect_to pulse_config
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_equal @setup.create_tables_command, @setup.create_database_command
+  end
+
   private
 
   def pulse_config(name = "rails_pulse", settings = {})

@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Straight after a new install, `rails rails_pulse:status` no longer asks for the gem's earlier migrations to be copied and `rails generate rails_pulse:upgrade` no longer copies them; only migrations shipped after the install are reported (#522).
 - An app with a `rails_pulse` database in `config/database.yml` but no `config.connects_to` is now told exactly that by `rails rails_pulse:status`, the upgrade generator and the dashboard, instead of being told to upgrade or that Rails Pulse is not installed.
+- `rails rails_pulse:status` no longer calls the schema up to date when the database is missing or cannot be reached. It says which it is, gives the command that creates a missing database, and exits 1.
 - `rails db:prepare` no longer rebuilds, and empties, a separate Rails Pulse database first created by 0.4.1 or earlier once the app has a schema dump for it.
 - A database built from the migrations alone no longer fails when an earlier upgrade copied migrations dated before the install migration; the upgrade generator renumbers the install migration to run first.
 - Databases first created by 0.2.x gain the summaries index every later install has. Run `rails generate rails_pulse:upgrade && rails db:migrate`.

@@ -69,6 +69,12 @@ module RailsPulse
         "rails db:create db:schema:load_rails_pulse db:migrate"
       end
 
+      # Builds the database and its tables where the database itself is missing.
+      # On PostgreSQL and MySQL db:migrate alone does not create the app's own.
+      def create_database_command
+        separate? ? create_tables_command : prepare_command
+      end
+
       # Whether db/rails_pulse_schema.rb is the table script an earlier version
       # copied into the app. Rails writes a separate database's dump to the same
       # path, so the content decides.

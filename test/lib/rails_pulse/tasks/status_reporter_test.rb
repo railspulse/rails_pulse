@@ -217,6 +217,38 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     assert_no_match(/migrations_paths|separate Pulse database/, @output.string)
   end
 
+  test "a database that does not exist is reported with the command that creates it" do
+    assume_clean_install
+    assume_no_connection(ActiveRecord::NoDatabaseError.new("Unknown database"))
+    Rails.stubs(:gem_version).returns(Gem::Version.new("8.1.0"))
+
+    assert_not report
+    assert_match(/Database:   .* does not exist/, @output.string)
+    assert_includes @output.string, "Schema:     not checked"
+    assert_match(/Action needed:.*database has not been created\. Run: rails db:prepare$/m, @output.string)
+    assert_no_match(/up to date|none pending|could not check|OK —/, @output.string)
+  end
+
+  test "a missing separate database from an earlier install names the task that builds it" do
+    assume_clean_install
+    assume_separate_database(install_migration: false)
+    assume_no_connection(ActiveRecord::NoDatabaseError.new("Unknown database"))
+    Rails.stubs(:gem_version).returns(Gem::Version.new("7.2.4"))
+
+    assert_not report
+    assert_match(/The rails_pulse database has not been created\. Run: rails db:create db:schema:load_rails_pulse db:migrate$/, @output.string)
+  end
+
+  test "a database that cannot be reached is not reported as up to date" do
+    assume_clean_install
+    assume_no_connection(ActiveRecord::ConnectionNotEstablished.new("connection refused\nIs the server running?"))
+
+    assert_not report
+    assert_includes @output.string, "Database:   unavailable (ActiveRecord::ConnectionNotEstablished: connection refused)"
+    assert_match(/Action needed:.*Could not connect to the database/m, @output.string)
+    assert_no_match(/up to date|none pending|has not been created|OK —/, @output.string)
+  end
+
   test "an outstanding route backfill is reported" do
     assume_clean_install
     RailsPulse::Route.stubs(:needs_action_backfill?).returns(true)
@@ -600,6 +632,10 @@ class RailsPulse::Tasks::StatusReporterTest < ActiveSupport::TestCase
     setup.any_instance.stubs(:schema_dump?).returns(schema_dump)
     setup.any_instance.stubs(:schema_dump_disabled?).returns(schema_dump_disabled)
     setup.any_instance.stubs(:migrations_paths_missing?).returns(migrations_paths_missing)
+  end
+
+  def assume_no_connection(error)
+    RailsPulse::ApplicationRecord.connection.stubs(:select_value).raises(error)
   end
 
   def assume_clean_install

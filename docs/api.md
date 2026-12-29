@@ -306,7 +306,7 @@ Each is an `ActiveJob`; enqueue it the same way as any other job in the host app
 
 | Task | Purpose |
 |---|---|
-| `rails_pulse:status` | Reports schema, migration, route-backfill, and initializer state; exits 1 when something needs action. Also reports whether `SummaryJob` and `CleanupJob` are running, hourly summary retention, job tracking and the Rails Pulse Cloud sync (last accepted batch, buffer, last error, pause, contract deprecation), with suggestions that never change the exit status. |
+| `rails_pulse:status` | Reports schema, migration, route-backfill, and initializer state; exits 1 when something needs action. When the database is missing or unreachable it says so, with the command that creates a missing one, and skips the checks that need it. Also reports whether `SummaryJob` and `CleanupJob` are running, hourly summary retention, job tracking and the Rails Pulse Cloud sync (last accepted batch, buffer, last error, pause, contract deprecation), with suggestions that never change the exit status. |
 | `rails_pulse:cloud:preview` | Prints the batches the next Rails Pulse Cloud sync would queue and the health update, exactly as they would be sent, and that deployment metadata is sent as recorded. Sends and writes nothing. |
 | `rails_pulse:migrate_routes` | Backfills controller actions, normalizes paths, and consolidates multi-verb routes on existing route rows. |
 | `rails_pulse:record_deployment[revision]` | Records a deployment event. |
