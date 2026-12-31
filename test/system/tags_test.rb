@@ -106,4 +106,41 @@ class TagsTest < ApplicationSystemTestCase
     assert_no_selector ".badge", text: "Monitoring", wait: 5
     assert_selector ".badge", text: "Scheduled"
   end
+
+  test "table tags wrap within their cell" do
+    # The hyphenated and two-word tags would break inside their badge if it could wrap
+    tags = %w[admin report needs_review billing slow-path api competition weekly background external]
+    route = rails_pulse_routes(:api_users)
+    job = rails_pulse_jobs(:report_job)
+    [ RailsPulse::Route, RailsPulse::Request, RailsPulse::Query, RailsPulse::Job, RailsPulse::JobRun ].each do |model|
+      model.update_all(tags: tags.to_json)
+    end
+    # The job page lists runs that fall inside a summarized period
+    job.runs.update_all(occurred_at: rails_pulse_summaries(:job_summary_report_day).period_start)
+
+    [ "/routes", "/routes/#{route.id}", "/requests", "/queries", "/jobs", "/jobs/#{job.id}" ].each do |path|
+      visit_rails_pulse_path path
+
+      cell = find(".table-scroll td:last-child:has(.badge)", match: :first)
+      cell.assert_selector ".badge", count: tags.size
+      layout = cell.evaluate_script(<<~JS)
+        (() => {
+          const boxes = Array.from(this.querySelectorAll(".badge")).map(badge => badge.getBoundingClientRect())
+          return {
+            overflow: Math.max(...boxes.map(box => box.right)) - this.getBoundingClientRect().right,
+            heights: [...new Set(boxes.map(box => Math.round(box.height)))],
+            lines: [...new Set(boxes.map(box => Math.round(box.top)))]
+          }
+        })()
+      JS
+
+      assert_operator layout["overflow"], :<=, 0, "#{path}: tags run #{layout["overflow"]}px past their cell"
+      assert_equal 1, layout["heights"].size, "#{path}: a tag breaks inside its badge"
+      assert_operator layout["lines"].size, :>, 1, "#{path}: tags do not wrap"
+      assert_operator layout["lines"].size, :<, tags.size, "#{path}: every tag is on its own line"
+      layout["lines"].each_cons(2) do |upper, lower|
+        assert_operator lower - upper, :>=, layout["heights"].first + 4, "#{path}: wrapped lines of tags touch"
+      end
+    end
+  end
 end

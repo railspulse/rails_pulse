@@ -3,7 +3,7 @@
   { field: :status, label: 'Status', class: 'w-28' },
   { field: :duration, label: 'Duration', class: 'w-28' },
   { field: :attempts, label: 'Attempts', class: 'w-24' },
-  { field: nil, label: 'Tags', class: 'w-32', sortable: false }
+  { field: nil, label: 'Tags', class: 'w-auto', sortable: false }
 ] %>
 
 <div class="table-scroll">
@@ -25,7 +25,7 @@
           <td>
             <%= run.attempts %>
           </td>
-          <td>
+          <td class="whitespace-nowrap">
             <%= display_tag_badges(run) %>
           </td>
         </tr>

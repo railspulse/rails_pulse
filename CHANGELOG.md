@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sorting a table or zooming its chart on a slow connection now always shows the results of the most recent click, with a loading indicator while it waits.
 - Sorting a table while its chart is zoomed now keeps the zoomed range, instead of showing an empty table.
 - A table or operation detail that fails to load, including after a session expires, now shows an error explaining what went wrong with a Retry button, instead of stale or blank content.
+- A row with several tags now wraps them onto further lines in the Routes, Requests, Queries and Jobs tables, instead of running past the edge of the table.
 
 ### Security
 
