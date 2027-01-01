@@ -57,7 +57,7 @@ Gem::Specification.new do |spec|
 
     Then restart ALL processes together. A rolling restart that leaves old
     processes against the new schema breaks tracking and the routes dashboard.
-    Separate database: set schema_dump: false and delete db/rails_pulse_structure.sql.
+    Separate database: the upgrade adds an install migration; remove schema_dump: false.
     Exception tracking is inserted as disabled; set track_exceptions = true to opt in.
 
     New install? Run: rails generate rails_pulse:install
@@ -65,7 +65,10 @@ Gem::Specification.new do |spec|
   MSG
 
   spec.add_dependency "rails", ">= 7.2.0", "< 9.0.0"
-  spec.add_dependency "ransack", ">= 4.0", "< 7"
+  # The dashboard's table headers use sort_link, which allows reflected XSS and
+  # open redirects in ransack before 4.4.4, 5.0.0 to 5.0.2 and 6.0.0
+  # (GHSA-58rx-96gf-w92x).
+  spec.add_dependency "ransack", ">= 4.4.4", "< 7", "!= 5.0.0", "!= 5.0.1", "!= 5.0.2", "!= 6.0.0"
   # The rails-pulse CLI (exe/rails-pulse, lib/rails_pulse/cli). Its MCP server
   # (lib/rails_pulse/mcp) needs the `mcp` gem, which is left to the host's
   # Gemfile: it runs on a developer's machine, and its five transitive gems

@@ -268,7 +268,6 @@ RailsPulse.configure do |config|
   #     host: localhost
   #     pool: 5
   #     migrations_paths: db/rails_pulse_migrate
-  #     schema_dump: false
 
   # ====================================================================================================
   #                                            AUTHENTICATION

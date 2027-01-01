@@ -1,3 +1,8 @@
+# Durations such as 10.minutes are evaluated while the files below load, and only
+# some of Rails' frameworks load this themselves; `rails new --minimal` has none that do.
+require "active_support"
+require "active_support/core_ext/numeric/time"
+
 require "rails_pulse/version"
 require "rails_pulse/engine"
 require "rails_pulse/packaged_assets"

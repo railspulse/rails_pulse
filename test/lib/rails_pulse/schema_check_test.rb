@@ -110,6 +110,42 @@ class RailsPulse::SchemaCheckTest < ActiveSupport::TestCase
 
   # Configuration Tests
 
+  # Remedy Tests
+
+  test "the warning names the migrate command for the database the models use" do
+    RailsPulse::SchemaCheck.stubs(:missing).returns("rails_pulse_routes" => [ "http_methods" ])
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:migrate_command).returns("rails db:migrate:metrics")
+
+    message = RailsPulse::SchemaCheck.warning_message
+
+    assert_includes message, "rails generate rails_pulse:upgrade"
+    assert_includes message, "  rails db:migrate:metrics\n"
+    assert_includes message, "rails rails_pulse:migrate_routes"
+  end
+
+  test "no tables and an unconnected rails_pulse database is a connects_to problem, not an upgrade" do
+    RailsPulse::SchemaCheck.stubs(:missing).returns(RailsPulse::SchemaCheck::REQUIRED_TABLES.index_with { [ :table ] })
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:unconnected_config).returns(Object.new)
+
+    assert_predicate RailsPulse::SchemaCheck, :not_connected?
+    assert_includes RailsPulse::SchemaCheck.warning_message, "config.connects_to is not set"
+    assert_not_includes RailsPulse::SchemaCheck.warning_message, "rails generate rails_pulse:upgrade"
+  end
+
+  test "an unconnected rails_pulse database does not matter while the primary has the tables" do
+    RailsPulse::SchemaCheck.stubs(:missing).returns("rails_pulse_routes" => [ "http_methods" ])
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:unconnected_config).returns(Object.new)
+
+    assert_not RailsPulse::SchemaCheck.not_connected?
+  end
+
+  test "no tables without a rails_pulse database entry is still an upgrade" do
+    RailsPulse::SchemaCheck.stubs(:missing).returns(RailsPulse::SchemaCheck::REQUIRED_TABLES.index_with { [ :table ] })
+    RailsPulse::Installers::DatabaseSetup.any_instance.stubs(:unconnected_config).returns(nil)
+
+    assert_not RailsPulse::SchemaCheck.not_connected?
+  end
+
   test "schema_check_enabled = false reports nothing missing and allows tracking" do
     stub_expected_schema("rails_pulse_routes" => [ "ghost" ])
     RailsPulse.configuration.stubs(:schema_check_enabled).returns(false)
