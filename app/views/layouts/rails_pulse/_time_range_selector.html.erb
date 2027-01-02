@@ -142,30 +142,30 @@ end %>
         </div>
 
         <div class="flex flex-col gap mb-4">
-          <div class="flex flex-col gap" style="--row-gap: 0.5rem">
-            <label for="time_range_custom_dates" class="text-sm font-medium">Date Range</label>
-            <input
-              type="text"
-              id="time_range_custom_dates"
-              data-rails-pulse--time-range-target="dateInput"
-              data-action="change->rails-pulse--time-range#clearError"
-              placeholder="Pick date range"
-              class="input"
-              data-controller="rails-pulse--datepicker"
-              data-rails-pulse--datepicker-mode-value="range"
-              data-rails-pulse--datepicker-show-months-value="2"
-              data-rails-pulse--datepicker-type-value="datetime"
-              aria-describedby="time_range_custom_dates_error"
-            />
-            <p
-              id="time_range_custom_dates_error"
-              class="text-sm"
-              style="color: var(--color-negative)"
-              role="alert"
-              hidden
-              data-rails-pulse--time-range-target="error"
-            >Pick a start date and an end date.</p>
-          </div>
+          <% [ [ :start, "Start" ], [ :end, "End" ] ].each do |edge, label| %>
+            <div class="flex flex-col gap" style="--row-gap: 0.5rem">
+              <label for="time_range_custom_<%= edge %>" class="text-sm font-medium"><%= label %></label>
+              <input
+                type="text"
+                id="time_range_custom_<%= edge %>"
+                data-rails-pulse--time-range-target="<%= edge %>Input"
+                data-action="change->rails-pulse--time-range#clearError"
+                placeholder="Pick <%= edge %> date and time"
+                class="input"
+                data-controller="rails-pulse--datepicker"
+                data-rails-pulse--datepicker-type-value="datetime"
+                aria-describedby="time_range_custom_error"
+              />
+            </div>
+          <% end %>
+          <p
+            id="time_range_custom_error"
+            class="text-sm"
+            style="color: var(--color-negative)"
+            role="alert"
+            hidden
+            data-rails-pulse--time-range-target="error"
+          ></p>
         </div>
 
         <div class="flex items-center justify-end gap">

@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Custom Range dialog now has separate Start and End date-time pickers, so each time can be set and a short window on one day, such as an hour, can be picked. An end that is not after the start is rejected (#516).
 - Straight after a new install, `rails rails_pulse:status` no longer asks for the gem's earlier migrations to be copied and `rails generate rails_pulse:upgrade` no longer copies them; only migrations shipped after the install are reported (#522). The same goes for an app whose tables `rails generate rails_pulse:convert_to_migrations` creates.
 - An app with a `rails_pulse` database in `config/database.yml` but no `config.connects_to` is now told exactly that by `rails rails_pulse:status`, the upgrade generator and the dashboard, instead of being told to upgrade or that Rails Pulse is not installed.
 - `rails rails_pulse:status` no longer calls the schema up to date when the database is missing or cannot be reached. It says which it is, gives the command that creates a missing database, and exits 1.

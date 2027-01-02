@@ -55,13 +55,7 @@ module GlobalFiltersHelpers
     # Wait for flatpickr to initialize
     sleep 0.5
 
-    # Set the date range using flatpickr API on the date input
-    page.execute_script(<<~JS)
-      var dateInput = document.querySelector('[data-rails-pulse--time-range-target="dateInput"]');
-      if (dateInput && dateInput._flatpickr) {
-        dateInput._flatpickr.setDate(['#{start_date}', '#{end_date}'], true);
-      }
-    JS
+    set_custom_range_inputs(start_date, end_date)
 
     sleep 0.3
 
@@ -72,6 +66,14 @@ module GlobalFiltersHelpers
 
     # Wait for modal to close
     assert_no_selector '[data-rails-pulse--time-range-target="modalWrapper"]', visible: true, wait: 3
+  end
+
+  # Sets both ends of the custom range through the flatpickr API
+  def set_custom_range_inputs(start_date, end_date)
+    page.execute_script(<<~JS)
+      document.getElementById('time_range_custom_start')._flatpickr.setDate('#{start_date}', true);
+      document.getElementById('time_range_custom_end')._flatpickr.setDate('#{end_date}', true);
+    JS
   end
 
   def assert_custom_picker_visible
