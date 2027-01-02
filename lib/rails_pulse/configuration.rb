@@ -88,6 +88,7 @@ module RailsPulse
                   :exception_message_filter,
                   :exception_request_headers,
                   :exception_context,
+                  :operation_label_filter,
                   :capture_actual_sql,
                   :custom_asset_patterns,
                   :mount_path,
@@ -237,6 +238,7 @@ module RailsPulse
       @ignored_routes = []
       @ignored_requests = []
       @ignored_queries = []
+      @operation_label_filter = nil
       @ignored_jobs = []
       @ignored_queues = []
       @track_assets = false
@@ -671,6 +673,10 @@ module RailsPulse
 
       unless @async_queue_size.is_a?(Integer) && @async_queue_size.positive?
         raise ArgumentError, "async_queue_size must be a positive integer, got #{@async_queue_size.inspect}"
+      end
+
+      unless @operation_label_filter.nil? || @operation_label_filter.respond_to?(:call)
+        raise ArgumentError, "operation_label_filter must respond to #call (taking the operation type and label), got #{@operation_label_filter.class}"
       end
     end
 
