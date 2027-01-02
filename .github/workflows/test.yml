@@ -144,6 +144,55 @@ jobs:
         DB=mysql2 BUNDLE_GEMFILE=gemfiles/rails_8_0.gemfile \
           bundle exec appraisal rails-8-0 rake test
 
+  # MariaDB goes through the mysql2 adapter.
+  mariadb:
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        image: mariadb:12.3
+        env:
+          MARIADB_ROOT_PASSWORD: password
+          MARIADB_DATABASE: rails_pulse_test
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 3306:3306
+
+    env:
+      RAILS_ENV: test
+      DB: mysql2
+      CI: true
+      MYSQL_USERNAME: root
+      MYSQL_PASSWORD: password
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: 3306
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.4'
+        bundler-cache: false
+
+    - name: Install dependencies
+      run: BUNDLE_GEMFILE=gemfiles/rails_8_0.gemfile bundle install
+
+    - name: Setup database
+      run: |
+        BUNDLE_GEMFILE=gemfiles/rails_8_0.gemfile bundle exec rake \
+          "test_setup_for_version[mysql2,rails-8-0]"
+
+    - name: Run tests
+      run: |
+        DB=mysql2 BUNDLE_GEMFILE=gemfiles/rails_8_0.gemfile \
+          bundle exec appraisal rails-8-0 rake test
+
   # Whether this run needs the upgrade checks below. Pushes, the schedule and
   # manual runs always do; a pull request does when it touches a path listed here.
   upgrade-paths:

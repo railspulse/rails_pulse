@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MariaDB 10.11 and later is now supported. Older versions are refused at install with a message that names the minimum.
 - `config.operation_label_filter` lets you remove URLs, cache keys and storage keys from request and job timelines while keeping the timings (#521).
 - Request and job run pages now say how a duration compares with its route's or job's usual P95 ("4.5× its usual P95"), and SQL rows in their operations tables are flagged against the query's own thresholds instead of one fixed set. `GET routes`, `queries` and `jobs` and the matching MCP tools return each record's `usual_p95_ms` and `thresholds` (#466).
 - Each exception occurrence now stores a configurable set of request headers (Accept, Accept-Language, Content-Length, server name and the like by default), with credentials and anything matching `filter_parameters` filtered. Extend or clear the list with `config.exception_request_headers`; the headers appear on the occurrence page, in Raw Data, and in the API, CLI and MCP (#400).
@@ -59,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rails db:prepare` no longer rebuilds, and empties, a separate Rails Pulse database first created by 0.4.1 or earlier once the app has a schema dump for it.
 - A database built from the migrations alone no longer fails when an earlier upgrade copied migrations dated before the install migration; the upgrade generator renumbers the install migration to run first.
 - Databases first created by 0.2.x gain the summaries index every later install has. Run `rails generate rails_pulse:upgrade && rails db:migrate`.
-- On MySQL older than 8.0.13, or MariaDB, installing now stops before creating any table rather than leaving a partial set that a second run accepted.
+- On MySQL older than 8.0.13, or MariaDB older than 10.11, installing now stops before creating any table rather than leaving a partial set that a second run accepted.
 - On a separate-database install, `db:prepare` no longer fails on a new server, CI or a fresh checkout once `rails generate rails_pulse:upgrade` has copied migrations (#483).
 - An app created with `rails new --minimal` no longer fails to boot in development with "undefined method 'minutes'".
 - `GET api/v1/queries` and `GET api/v1/routes` (and the CLI and MCP tools that use them) now read windowed counts, totals and rankings from summaries, so a 7-day query window no longer times out on large installs and the figures cover all traffic, not just the requests stored in full (#482). Windows widen to whole hours or days, reported in `meta.window`; `queries` with a `route` filter still counts stored requests only, and the MCP tool now says so.

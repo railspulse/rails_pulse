@@ -118,7 +118,7 @@ module RailsPulse
       end
 
       test "estimated status on MySQL counts new rows and restores the session statistics expiry" do
-        skip "MySQL only" unless mysql?
+        skip "MySQL only: MariaDB has no information_schema_stats_expiry" if !mysql? || mariadb?
         connection = RailsPulse::ApplicationRecord.connection
         connection.execute("SET SESSION information_schema_stats_expiry = 3600")
         begin
@@ -171,7 +171,10 @@ module RailsPulse
 
         StorageStatus.new.tables
 
-        if mysql?
+        if mariadb?
+          # The read that finds no such variable, and nothing after it.
+          assert_equal 1, statements.size
+        elsif mysql?
           assert_equal 3, statements.size
         else
           assert_empty statements
@@ -305,6 +308,10 @@ module RailsPulse
 
       def mysql?
         RailsPulse::ApplicationRecord.connection.adapter_name.downcase.include?("mysql")
+      end
+
+      def mariadb?
+        mysql? && RailsPulse::ApplicationRecord.connection.mariadb?
       end
 
       # Statements that read a Rails Pulse table's rows or walk its pages.

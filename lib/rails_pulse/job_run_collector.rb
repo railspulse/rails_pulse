@@ -200,7 +200,7 @@ module RailsPulse
       def with_recording_suppressed
         previous = RailsPulse::Current.skip_recording_rails_pulse_activity
         RailsPulse::Current.skip_recording_rails_pulse_activity = true
-        yield
+        RailsPulse::DatabaseAdapter.without_snapshot_isolation(RailsPulse::ApplicationRecord.connection) { yield }
       ensure
         RailsPulse::Current.skip_recording_rails_pulse_activity = previous
       end

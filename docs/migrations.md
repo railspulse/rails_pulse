@@ -42,7 +42,8 @@ To change a Cloud table: edit the table script, then write the incremental migra
 - Guards on every DDL statement. Hosts run migrations twice more often than you expect (branch switches, restored databases, a retried release phase).
 - Irreversible data migrations say so in `down` and in the changelog, and the changelog tells users to back up first.
 - A migration that needs a post-migrate task (like `rails_pulse:migrate_routes`) must be safe to run without it, and the dashboard must tell the user the task is outstanding. `Route` action backfill is the existing example: the migration adds columns, the task fills them, `rails_pulse:status` and a dashboard banner report until it is done.
-- Adapter-specific DDL lives in `lib/rails_pulse/route_indexes.rb`, not inline. MariaDB is refused there because it lacks functional indexes; the table script makes that check before it creates anything, since MySQL cannot roll back the tables a later failure would leave behind.
+- Adapter-specific DDL lives in `lib/rails_pulse/route_indexes.rb`, not inline. MySQL older than 8.0.13 and MariaDB older than 10.11 are refused there; the table script makes that check before it creates anything, since MySQL cannot roll back the tables a later failure would leave behind.
+- MariaDB has no functional indexes, so `rails_pulse_routes` has one more column there, `path_without_action`, which the database computes. It is not in the table script, and no query may list a column set that assumes it is present or absent.
 ## What the upgrade generator does
 
 `lib/generators/rails_pulse/upgrade_generator.rb`, run by users after `bundle update`:

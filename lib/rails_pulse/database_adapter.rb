@@ -42,6 +42,38 @@ module RailsPulse
       LABELS.fetch(family(connection)) { connection.adapter_name.to_s }
     end
 
+    # Runs the block with MariaDB's innodb_snapshot_isolation off when the
+    # caller's transaction is already open. With it on, the default from
+    # 11.6.2, writing a row that another process changed since the transaction
+    # first read rolls the whole transaction back. Job runs and exceptions are
+    # recorded inside the app's transaction when that is where they happen, and
+    # recording errors are rescued, so the app would commit without its own
+    # earlier writes. Other databases, and MariaDB with the setting off, run
+    # the block as is. The statements are named "SCHEMA", which
+    # OperationSubscriber skips, so they do not count as queries of the app.
+    def without_snapshot_isolation(connection)
+      return yield unless snapshot_isolation_in_open_transaction?(connection)
+
+      begin
+        connection.execute("SET SESSION innodb_snapshot_isolation = OFF", "SCHEMA")
+        yield
+      ensure
+        connection.execute("SET SESSION innodb_snapshot_isolation = ON", "SCHEMA")
+      end
+    end
+
+    # SHOW VARIABLES returns no row on a server without the setting, and the
+    # query cache would return the value from before it was switched.
+    def snapshot_isolation_in_open_transaction?(connection)
+      return false unless connection.transaction_open?
+      return false unless connection.respond_to?(:mariadb?) && connection.mariadb?
+
+      connection.uncached do
+        connection.select_rows("SHOW SESSION VARIABLES LIKE 'innodb_snapshot_isolation'", "SCHEMA").flatten.last == "ON"
+      end
+    end
+    private_class_method :snapshot_isolation_in_open_transaction?
+
     # The adapter classes are only defined once their gem is loaded, and a
     # connection can only be an instance of one that is.
     def family_from_class(connection)
