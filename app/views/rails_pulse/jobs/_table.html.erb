@@ -6,7 +6,7 @@
   { field: :p95_duration_sort, label: 'P95', class: 'w-32' },
   { field: :p99_duration_sort, label: 'P99', class: 'w-32' },
   { field: :total_time_sort, label: 'Total time', class: 'w-28' },
-  { field: nil, label: 'Tags', class: 'w-32', sortable: false }
+  { field: nil, label: 'Tags', class: 'w-36', sortable: false }
 ] %>
 
 <div class="table-scroll">
@@ -37,12 +37,14 @@
           <td class="whitespace-nowrap">
             <%= human_readable_total_time(row.total_time) %>
           </td>
-          <td>
+          <td class="whitespace-nowrap">
             <% tags = JSON.parse(row.tags || "[]") rescue [] %>
             <% if tags.any? %>
-              <% tags.each do |tag| %>
-                <span class="badge badge--secondary"><%= tag %></span>
-              <% end %>
+              <div class="flex flex-wrap gap-half">
+                <% tags.each do |tag| %>
+                  <span class="badge badge--secondary"><%= tag %></span>
+                <% end %>
+              </div>
             <% else %>
               —
             <% end %>

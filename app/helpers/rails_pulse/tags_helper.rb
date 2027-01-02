@@ -60,7 +60,8 @@ module RailsPulse
 
       return content_tag(:span, "-", class: "text-subtle") if tag_array.empty?
 
-      safe_join(tag_array.map { |tag| content_tag(:div, tag.humanize, class: "badge") }, " ")
+      badges = tag_array.map { |tag| content_tag(:div, tag.humanize, class: "badge") }
+      content_tag(:div, safe_join(badges, " "), class: "flex flex-wrap gap-half")
     end
   end
 end
