@@ -6,7 +6,7 @@
 DB=sqlite3 rake test                 # default; also runs test/migrations in a separate process afterwards
                                      # refuses to run if the last test_setup was for another adapter
 DB=postgresql rake test              # needs POSTGRES_USERNAME/PASSWORD/HOST/PORT (port 5434 locally)
-DB=mysql2 rake test                  # needs MYSQL_USERNAME/PASSWORD/HOST/PORT
+DB=mysql2 rake test                  # needs MYSQL_USERNAME/PASSWORD/HOST/PORT; the server may be MySQL or MariaDB
 DB=sqlite3 rails test test/system/   # system tests, headless (rake test skips test/system)
 BROWSER=true DB=sqlite3 rails test test/system/  # visible Chrome, serial; Linux needs WAYLAND_DISPLAY or DISPLAY
 COVERAGE=true rake test              # SimpleCov, serial; thresholds 90% total, 80% per file (.simplecov)
@@ -21,7 +21,7 @@ bin/test_upgrade_from_releases       # install real released versions, upgrade t
 
 Never run a bare `rails test` over the repo: it includes `test/migrations/`, whose non-transactional upgrade test rebuilds the database from a v0.2.7 snapshot mid-suite and breaks every fixture-dependent test after it.
 
-CI (`.github/workflows/test.yml`) runs the Ruby × Rails matrix on SQLite and PostgreSQL, a MySQL job, system tests, the separate-database upgrade and `db:prepare` smoke tests on SQLite and PostgreSQL, RuboCop, Brakeman, ESLint, JS tests, generator tests, a gem build, and a changelog check. On pull requests the upgrade and `db:prepare` smoke tests run only when install or upgrade code changed; the paths are listed in the workflow's `upgrade-paths` job, so add a new file there when it takes part in an install or upgrade. They always run on pushes to `main` and the stable branches, weekly, and when started by hand. One matrix cell sets `COVERAGE=true` so the SimpleCov thresholds are enforced.
+CI (`.github/workflows/test.yml`) runs the Ruby × Rails matrix on SQLite and PostgreSQL, a MySQL job, a MariaDB job, system tests, the separate-database upgrade and `db:prepare` smoke tests on SQLite and PostgreSQL, RuboCop, Brakeman, ESLint, JS tests, generator tests, a gem build, and a changelog check. On pull requests the upgrade and `db:prepare` smoke tests run only when install or upgrade code changed; the paths are listed in the workflow's `upgrade-paths` job, so add a new file there when it takes part in an install or upgrade. They always run on pushes to `main` and the stable branches, weekly, and when started by hand. One matrix cell sets `COVERAGE=true` so the SimpleCov thresholds are enforced.
 
 The matrix installs from `gemfiles/rails_*.gemfile.lock`, not the root `Gemfile.lock`. Dependabot only reads files named `Gemfile`, so it never updates them; `.github/workflows/refresh-appraisal-lockfiles.yml` refreshes them every Monday (minor and patch releases, never a new major version) and opens a pull request.
 

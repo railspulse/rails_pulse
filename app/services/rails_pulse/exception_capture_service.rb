@@ -68,8 +68,10 @@ module RailsPulse
       fingerprint = Digest::SHA256.hexdigest("#{@exception.class.name}:#{location}")
       now         = Time.current
 
-      group = upsert_group(fingerprint, location, now)
-      create_occurrence(group, frames, now) unless group.status == "ignored"
+      RailsPulse::DatabaseAdapter.without_snapshot_isolation(ExceptionGroup.connection) do
+        group = upsert_group(fingerprint, location, now)
+        create_occurrence(group, frames, now) unless group.status == "ignored"
+      end
     rescue => e
       Rails.logger.error("[RailsPulse] ExceptionCaptureService error: #{e.message}")
       nil

@@ -30,7 +30,27 @@ module RailsPulse
       )
     end
 
+    test "schema dump keeps the generated column and its unique index on mariadb" do
+      skip unless mariadb?
+
+      dump = schema_dump
+
+      assert_match(/t\.virtual "path_without_action", type: :string,.* as: "case when `controller_action` is null then `path` else NULL end"/, dump)
+      assert_match(/t\.index \["path_without_action"\], name: "#{RouteIndexes::NULL_ACTION_INDEX}", unique: true/, dump)
+    end
+
     # Edge Cases
+
+    test "a second route without an action is refused for the same path" do
+      path = "/unrecognized-#{SecureRandom.hex(4)}"
+      Route.create!(http_methods: '["GET"]', path: path, controller_action: nil, tags: "[]")
+
+      assert_raises(ActiveRecord::RecordNotUnique) do
+        Route.transaction(requires_new: true) do
+          Route.create!(http_methods: '["POST"]', path: path, controller_action: nil, tags: "[]")
+        end
+      end
+    end
 
     test "paths with an action are not unique-constrained by the null-action index" do
       path = "/shared-index-#{SecureRandom.hex(4)}"
@@ -63,11 +83,25 @@ module RailsPulse
       RouteIndexes.ensure_null_action_uniqueness!(conn)
     end
 
-    test "ensure rejects MariaDB" do
-      conn = mock_connection(adapter: "mysql2", index_present: false, version: "10.6.7-MariaDB-log")
+    test "ensure rejects MariaDB older than 10.11" do
+      [ "10.6.7-MariaDB-log", "5.5.5-10.6.7-MariaDB" ].each do |version|
+        conn = mock_connection(adapter: "mysql2", index_present: false, version: version)
 
-      error = assert_raises(RuntimeError) { RouteIndexes.ensure_null_action_uniqueness!(conn) }
-      assert_match(/MariaDB is not supported/, error.message)
+        error = assert_raises(RuntimeError) { RouteIndexes.ensure_null_action_uniqueness!(conn) }
+        assert_match(/requires MariaDB >= 10.11 \(found 10.6.7\)/, error.message)
+      end
+    end
+
+    test "ensure adds a generated column with a unique index on MariaDB" do
+      [ "10.11.2-MariaDB", "5.5.5-10.11.2-MariaDB", "12.3.4-MariaDB-ubu2404" ].each do |version|
+        conn = mock_connection(adapter: "mysql2", index_present: false, version: version)
+        table = mock("table")
+        table.expects(:virtual).with(:path_without_action, has_entries(type: :string, as: regexp_matches(/controller_action IS NULL/)))
+        table.expects(:index).with(:path_without_action, unique: true, name: RouteIndexes::NULL_ACTION_INDEX)
+        conn.expects(:change_table).with(:rails_pulse_routes, bulk: true).yields(table)
+
+        RouteIndexes.ensure_null_action_uniqueness!(conn)
+      end
     end
 
     test "ensure rejects MySQL older than 8.0.13" do
@@ -92,6 +126,13 @@ module RailsPulse
       RouteIndexes.remove_null_action_uniqueness!(conn)
     end
 
+    test "remove drops the generated column on MariaDB" do
+      conn = mock_connection(adapter: "mysql2", index_present: true, version: "10.11.2-MariaDB")
+      conn.expects(:remove_column).with(:rails_pulse_routes, :path_without_action)
+
+      RouteIndexes.remove_null_action_uniqueness!(conn)
+    end
+
     test "remove is a no-op when the index is absent" do
       conn = mock_connection(adapter: "sqlite3", index_present: false)
       conn.expects(:remove_index).never
@@ -107,6 +148,10 @@ module RailsPulse
 
     def mysql?
       Route.connection.adapter_name.downcase.include?("mysql")
+    end
+
+    def mariadb?
+      mysql? && Route.connection.mariadb?
     end
 
     def schema_dump
