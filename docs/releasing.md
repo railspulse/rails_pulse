@@ -91,7 +91,9 @@ operation so data-backfill migrations have rows to process, then runs what a hos
 `rails generate rails_pulse:upgrade` without `--database` (asserting it detects
 `separate`), `db:migrate:rails_pulse`, `rails_pulse:migrate_routes`, and
 `rails_pulse:status`, which must exit 0 with the schema up to date and routes backfilled.
-CI runs the same script on SQLite and PostgreSQL; it restores the dummy app's files and
+CI runs the same script on SQLite and PostgreSQL, on pull requests only when they touch
+install or upgrade code and on every push to `main`, so release from a commit whose push
+run is green. The script restores the dummy app's files and
 database afterwards.
 
 #### Verify assets and version-scoped caching

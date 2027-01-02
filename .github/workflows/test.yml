@@ -144,13 +144,79 @@ jobs:
         DB=mysql2 BUNDLE_GEMFILE=gemfiles/rails_8_0.gemfile \
           bundle exec appraisal rails-8-0 rake test
 
-  separate-database-upgrade:
+  # Whether this run needs the upgrade checks below. Pushes, the schedule and
+  # manual runs always do; a pull request does when it touches a path listed here.
+  upgrade-paths:
+    runs-on: ubuntu-latest
+
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # A pull request is checked out as its merge commit, whose first parent
+        # is the base branch.
+        fetch-depth: 2
+
+    - name: Look for changes to install and upgrade code
+      id: diff
+      run: |
+        if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # The initializer template changes with every new option and is covered
+        # by the generator tests in the lint job.
+        paths=(
+          db
+          lib/generators
+          ':(exclude)lib/generators/rails_pulse/templates/rails_pulse.rb'
+          lib/tasks
+          lib/rails_pulse/installers
+          lib/rails_pulse/engine.rb
+          lib/rails_pulse/schema_check.rb
+          lib/rails_pulse/route_indexes.rb
+          lib/rails_pulse/database_adapter.rb
+          lib/rails_pulse/tasks/status_reporter.rb
+          app/models/rails_pulse/application_record.rb
+          app/services/rails_pulse/route_migrator.rb
+          app/services/rails_pulse/route_controller_action_backfiller.rb
+          rails_pulse.gemspec
+          Gemfile
+          Gemfile.lock
+          bin/test_separate_database_upgrade
+          bin/test_database_prepare
+          bin/test_upgrade_from_releases
+          test/support/schemas
+          test/support/rails_pulse_console.rb
+          test/support/temporary_host_app.rb
+          test/dummy/config
+          .github/workflows/test.yml
+        )
+        files=$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")
+        if [[ -n "$files" ]]; then
+          echo "Upgrade checks run because of:"
+          echo "$files"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "No install or upgrade code changed; upgrade checks are skipped."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        fi
+
+  upgrade-checks:
+    needs: upgrade-paths
+    if: needs.upgrade-paths.outputs.changed == 'true'
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
         database: ["sqlite3", "postgresql"]
+        # "scripts" is everything but bin/test_upgrade_from_releases; the others
+        # are its LAYOUTS, which are independent of each other.
+        part: ["scripts", "single", "separate", "unconnected replica"]
 
     services:
       postgres:
@@ -187,16 +253,48 @@ jobs:
     # The upgrade path a host on a separate Rails Pulse database takes; the
     # single-database matrix cannot reach it.
     - name: Upgrade a separate database from the 0.3.2 baseline
+      if: matrix.part == 'scripts'
       run: bin/test_separate_database_upgrade
 
     - name: Upgrade a separate database from the 0.2.7 baseline
+      if: matrix.part == 'scripts'
       run: BASELINE=V027 bin/test_separate_database_upgrade
 
     - name: Install into a temporary app and prepare new, empty and existing databases
+      if: matrix.part == 'scripts'
       run: bin/test_database_prepare
 
     - name: Upgrade apps installed with released versions
+      if: matrix.part != 'scripts'
+      env:
+        LAYOUTS: ${{ matrix.part }}
       run: bin/test_upgrade_from_releases
+
+  # The checks the main branch ruleset requires, by these names. They always
+  # report, so a pull request that skips the upgrade checks is not left waiting.
+  # Each one covers upgrade-checks on both databases.
+  separate-database-upgrade:
+    needs: [upgrade-paths, upgrade-checks]
+    if: always()
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        database: ["sqlite3", "postgresql"]
+
+    steps:
+    - name: Check the result of the upgrade checks
+      env:
+        CHANGED: ${{ needs.upgrade-paths.outputs.changed }}
+        RESULT: ${{ needs.upgrade-checks.result }}
+      run: |
+        echo "changed=$CHANGED result=$RESULT"
+        if [[ "$CHANGED" == "false" && "$RESULT" == "skipped" ]]; then
+          echo "Not needed for this pull request."
+        elif [[ "$CHANGED" != "true" || "$RESULT" != "success" ]]; then
+          exit 1
+        fi
 
   system:
     runs-on: ubuntu-latest
