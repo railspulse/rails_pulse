@@ -22,6 +22,13 @@ module RailsPulse
     VALUES_OPENER = /\GVALUES\s*\(/i
     VALUES_ROW_PREFIX = /\G\s*,\s*\(/
 
+    # Quick checks that let a statement without the construct skip its pass.
+    # They may match more than the openers do (JOIN (...)), never less.
+    ANY_IN_CLAUSE = /IN\s*\(/i
+    ANY_VALUES = /VALUES\s*\(/i
+
+    IDENTIFIER_PLACEHOLDER = /__IDENTIFIER_\d+__/
+
     # String-literal prefixes: PostgreSQL escape strings (E'...'), bit,
     # hex and national strings (B'...', X'...', N'...'), upper or lower case.
     STRING_PREFIX_CHARS = "EeBbXxNn"
@@ -268,6 +275,8 @@ module RailsPulse
     # a subquery containing nested parens (HAVING (COUNT(*) > ?)) ends where
     # it should.
     def normalize_in_clauses(query)
+      return query unless query.match?(ANY_IN_CLAUSE)
+
       encoding = query.encoding
       bytes = query.b
       result = String.new(encoding: Encoding::BINARY)
@@ -300,6 +309,8 @@ module RailsPulse
     # and the row count is likewise a property of one execution: only the
     # first row is kept, so VALUES (?, ?), (?, ?) becomes VALUES (?, ?).
     def normalize_values_rows(query)
+      return query unless query.match?(ANY_VALUES)
+
       encoding = query.encoding
       bytes = query.b
       result = String.new(encoding: Encoding::BINARY)
@@ -351,13 +362,9 @@ module RailsPulse
     end
 
     def restore_identifiers(query, identifier_mapping)
-      normalized = query.dup
-      # Block form: a replacement string would interpret \` or \\ inside an
-      # identifier as a back-reference.
-      identifier_mapping.each do |placeholder, original|
-        normalized = normalized.gsub(placeholder) { original }
-      end
-      normalized
+      return query if identifier_mapping.empty?
+
+      query.gsub(IDENTIFIER_PLACEHOLDER) { |placeholder| identifier_mapping.fetch(placeholder, placeholder) }
     end
 
     def normalize_whitespace(query)
